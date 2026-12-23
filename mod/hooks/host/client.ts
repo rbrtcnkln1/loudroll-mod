@@ -1,0 +1,134 @@
+// A small, pure client for the Loudroll relay (relay/README.md). It takes the
+// fetch to use, so the mod passes $.http.fetch and the integration script
+// passes Node's fetch. The host token is held here and only ever sent in the
+// Authorization header; it is never put in a URL.
+
+import type { TabletopWorld } from '../../types'
+
+export const PROTO = '1'
+
+export type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; ok: boolean; text: string }>
+
+/** `look` is the character the player built (#355): untrusted until clamped (character.ts paneLooks). */
+export type Seat = { seat: number; role: 'host' | 'player'; name: string; status: 'pending' | 'active' | 'kicked'; lastSeen?: number; look?: unknown; /** A mystery detective's voice and quirks, as the player wrote them (#420): untrusted. */ style?: string }
+export type RelayAction = { id: number; seat: number; name: string; roundId: number; text: string; ts: number }
+export type RelayRound = { id: number; open: boolean; openedAt: number; deadline: number | null; autoResolve?: boolean; autoResolved?: boolean }
+/** A roll made by the host's own fair dice, logged on the relay so players see it and patches can cite it. */
+export type RollRecord = { id: string; expr: string; rolls: number[]; kept: number[]; modifier: number; total: number; purpose: string; by: string; source?: 'relay' | 'host' }
+export type HostEvent = { type: 'patch'; patch: unknown; rollIds?: string[] } | { type: 'narration'; text: string; to?: number[] } | { type: 'roll'; roll: RollRecord } | { type: 'game'; data: unknown; to?: number[] }
+export type ReadyInfo = { round: number | null; seats: number[]; total: number; all: boolean }
+export type SafetyInfo = { at: number; by: string; seat: number; note: string }
+export type ActionsReply = { actions: RelayAction[]; round?: RelayRound | null; ready?: ReadyInfo; paused?: boolean; safety?: SafetyInfo | null }
+export type Created = { campaignId: string; hostToken: string; invite: string; inviteUrl: string; inviteExpires: number; tier: string; maxSeats: number }
+
+/** What a mirror create returns: the host token (stays in the mod) and the watch link, whose viewer token lives only in its #fragment. */
+export type MirrorCreated = { campaignId: string; hostToken: string; watchToken: string; watchUrl: string; tier: string; maxSeats: number; mirror: true }
+
+/** A shared spectator link: a read-only seat. Its secret is the link's #fragment and is returned once. */
+export type SpectatorLink = { seat: number; token: string; spectatorUrl: string; links: number; max: number }
+/** What the relay hands a new host after a handoff code is redeemed: the new host token and the table's present. */
+export type HandoffTaken = { hostToken: string; title: string; tier: string; maxSeats: number; paused: boolean; snapshot: { seq: number; world: TabletopWorld; recent?: { type: string; body: { text?: string } }[] } }
+
+export class RelayError extends Error {
+  constructor(readonly status: number, readonly code: string, readonly body: Record<string, unknown>) {
+    super(`relay ${status} ${code}`)
+  }
+}
+
+/** What to tell the host when /loudroll-table-host fails. A relay that answered is running: print its own reason, not the local-relay hint. */
+export function hostFailureText(e: unknown): string {
+  if (e instanceof RelayError) {
+    const msg = typeof e.body.message === 'string' ? e.body.message : ''
+    const sec = typeof e.body.retryAfter === 'number' ? e.body.retryAfter : 0
+    const when = sec > 0 ? ` Try again after 00:00 UTC (about ${sec >= 3600 ? `${Math.round(sec / 3600)} hours` : `${Math.max(1, Math.round(sec / 60))} minutes`}), or /loudroll-resume an existing table.` : ''
+    return `Could not host: ${msg || `relay ${e.status} ${e.code}`}${when}`
+  }
+  return `Could not host: ${String((e as Error)?.message ?? e)}. Is the relay running? (npm run dev -w relay)`
+}
+
+/** Accepts http(s) only; plain http only for a local relay. Returns the origin without a trailing slash, or null. */
+export function normalizeRelayUrl(raw: string): string | null {
+  let u: URL
+  try { u = new URL(raw.trim()) } catch { return null }
+  if (u.username || u.password || u.search || u.hash) return null
+  const local = /^(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.localhost)$/i.test(u.hostname)
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return null
+  return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`
+}
+
+export class RelayClient {
+  constructor(private readonly fetch: Fetch, readonly base: string, private token: string | null = null, readonly campaignId: string | null = null) {}
+
+  /** A client for a campaign this host owns. */
+  static forCampaign(fetch: Fetch, base: string, campaignId: string, hostToken: string): RelayClient {
+    return new RelayClient(fetch, base, hostToken, campaignId)
+  }
+
+  private async req<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
+    const headers: Record<string, string> = { 'x-loudroll-proto': PROTO, ...extra }
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    if (this.token) headers.authorization = `Bearer ${this.token}`
+    const res = await this.fetch(`${this.base}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    let data: Record<string, unknown> = {}
+    try { data = res.text ? JSON.parse(res.text) : {} } catch { data = { error: 'bad_json' } }
+    if (!res.ok) throw new RelayError(res.status, typeof data.error === 'string' ? data.error : `http_${res.status}`, data)
+    return data as T
+  }
+
+  private c(path: string): string {
+    if (!this.campaignId) throw new Error('no campaign')
+    return `/c/${this.campaignId}${path}`
+  }
+
+  async create(input: { title?: string; hostName?: string; seatCap?: number; requireApproval?: boolean; settings?: Record<string, unknown>; tierToken?: string }): Promise<Created> {
+    return this.req<Created>('POST', '/campaigns', { ...input, proto: 1 })
+  }
+  /** A solo mirror table (the browser view): one read-only viewer seat, no invite. The `x-loudroll-mirror` header must agree with `mirror: true`. */
+  createMirror(input: { title: string }): Promise<MirrorCreated> {
+    return this.req<MirrorCreated>('POST', '/campaigns', { title: input.title, hostName: 'Game Master', mirror: true, proto: 1 }, { 'x-loudroll-mirror': '1' })
+  }
+  seats(): Promise<{ seats: Seat[] }> { return this.req('GET', this.c('/seats')) }
+  admit(seat: number, approve = true): Promise<{ ok: true; seat: number }> { return this.req('POST', this.c('/admit'), { seat, approve }) }
+  kick(seat: number): Promise<{ ok: true; seat: number }> { return this.req('POST', this.c('/kick'), { seat }) }
+  actions(since: number): Promise<ActionsReply> { return this.req('GET', this.c(`/actions?since=${Math.max(0, since | 0)}`)) }
+  round(action: 'open' | 'resolve', timerSeconds?: number, autoResolve?: boolean): Promise<{ round: RelayRound; seq: number }> {
+    return this.req('POST', this.c('/round'), { action, ...(timerSeconds ? { timerSeconds } : {}), ...(autoResolve ? { autoResolve: true } : {}) })
+  }
+  /** `holder` renews this client's Game Master seat lease along with the host heartbeat. */
+  heartbeat(holder?: string, tierToken?: string): Promise<{ ok: true; resumed?: boolean; tier?: string; maxSeats?: number; tierUntil?: number | null; lease?: { mine: boolean; expires: number; active: boolean } }> {
+    return this.req('POST', this.c('/heartbeat'), { ...(holder ? { holder } : {}), ...(tierToken ? { tierToken } : {}) })
+  }
+  /** Claims the Game Master seat. `takeover` is the host's explicit hand-over from another client. */
+  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number }> {
+    return this.req('POST', this.c('/gm/lease'), { holder, ...(takeover ? { takeover: true } : {}) })
+  }
+  releaseLease(holder: string): Promise<{ released: boolean }> { return this.req('POST', this.c('/gm/lease'), { holder, release: true }) }
+  /** The relay rolls: its own crypto dice, logged once for every seat. `key` makes a retry return the same roll. */
+  roll(expr: string, purpose: string, key: string, holder?: string): Promise<{ roll: RollRecord; seq: number; duplicate: boolean }> {
+    return this.req('POST', this.c('/roll'), { expr, purpose, ...(holder ? { holder } : {}) }, { 'idempotency-key': key.slice(0, 80) })
+  }
+  /** The host pauses or resumes the table (a player's X-card pause can only be lifted here). */
+  setPaused(paused: boolean, reason?: string): Promise<{ paused: boolean; seq: number }> { return this.req('POST', this.c('/pause'), { paused, ...(reason ? { reason } : {}) }) }
+  me(): Promise<Record<string, unknown>> { return this.req('GET', this.c('/me')) }
+  /** All-or-nothing batch; the key makes a retry safe. */
+  pushEvents(events: HostEvent[], idempotencyKey: string, holder?: string): Promise<{ seqs: number[]; seq: number; duplicate?: boolean; /** Mirror tables only: browsers watching right now. */ viewers?: number; /** Mirror tables only: the page needs the whole present (a viewer connected to an out-of-date copy). */ resync?: boolean; /** Mirror tables only: what the page's viewer clicked since the last answer. */ intents?: { id: string; intent: unknown }[] }> {
+    return this.req('POST', this.c('/events'), { events, ...(holder ? { holder } : {}) }, { 'idempotency-key': idempotencyKey.slice(0, 80) })
+  }
+  /** A mirror table's listen for the page's clicks: held by the relay up to `waitS` seconds (host only). */
+  intents(waitS: number): Promise<{ intents: { id: string; intent: unknown }[]; viewers?: number; resync?: boolean }> {
+    return this.req('GET', this.c(`/intents?wait=${Math.max(0, Math.min(25, Math.floor(waitS)))}`))
+  }
+  /** Mints a shared spectator link (host, or a solo table's owner): a read-only seat whose secret is the link's fragment. */
+  mintSpectator(): Promise<SpectatorLink> { return this.req('POST', this.c('/spectators'), {}) }
+  /** Revokes every shared spectator link at once. */
+  revokeSpectators(): Promise<{ revoked: number }> { return this.req('DELETE', this.c('/spectators')) }
+  /** Host handoff, step 1: a one-time code another session redeems. `cancel` withdraws the offer. */
+  offerHandoff(cancel = false): Promise<{ code?: string; expires?: number; ttlMs?: number; cancelled?: boolean }> { return this.req('POST', this.c('/handoff'), cancel ? { cancel: true } : {}) }
+  /** Host handoff, step 2 (no token: the code is the credential). Returns the NEW host token. */
+  takeHandoff(code: string): Promise<HandoffTaken> { return this.req('POST', this.c('/handoff/take'), { code, proto: 1 }) }
+  rotateInvite(): Promise<{ invite: string; inviteUrl: string; inviteExpires: number }> { return this.req('POST', this.c('/rotate-invite'), {}) }
+  /** Ends the session (host only): every phone gets the end screen, and the table goes read-only (it can be reopened). */
+  end(): Promise<{ ok: true; ended: true }> { return this.req('POST', this.c('/end'), {}) }
+  /** Deletes the table (host only): a mirror is deleted when its game ends. */
+  closeTable(): Promise<{ ok: true }> { return this.req('DELETE', this.c('/')) }
+}

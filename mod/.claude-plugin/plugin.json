@@ -1,0 +1,9 @@
+{
+  "name": "loudroll",
+  "version": "0.15.0",
+  "description": "Loudroll: game night with an AI Game Master. The Game Master narrates and a side pane draws a small 8-bit pixel world where the party moves, fights and talks as the story unfolds. Run /loudroll.",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Loudroll"
+  }
+}
