@@ -1,7 +1,7 @@
 {
   "name": "loudroll",
-  "version": "0.16.0",
-  "description": "Loudroll: game night with an AI Game Master. The Game Master narrates and a side pane draws a small 8-bit pixel world where the party moves, fights and talks as the story unfolds. Run /loudroll.",
+  "version": "0.17.0",
+  "description": "Loudroll: game night. Be the Game Master with Claude's help, or let Claude run the game. In Claude Code today, Claude runs it, and a side pane draws a small 8-bit pixel world where the party moves, fights and talks. Run /loudroll.",
   "types": "./types/index.d.ts",
   "author": {
     "name": "Loudroll"

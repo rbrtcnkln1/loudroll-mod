@@ -14,7 +14,7 @@ import type {
   MysteryAccusation, MysteryBoard, MysteryCase, MysteryClue, MysteryDifficulty, MysteryFoundClue, MysteryProof, MysteryRoom, MysterySuspect, MysteryVerdict,
   TabletopBiome, TabletopCharSprite, TabletopEntityPatch, TabletopItemSprite, TabletopPatch, TabletopWorld,
 } from '../types'
-import { applyPatch, autoPlace, CHAR_SPRITES, ITEM_SPRITES, newWorld, skyFromName } from './vendor.js'
+import { applyPatch, autoPlace, CHAR_SPRITES, clueIcon, ITEM_SPRITES, newWorld, skyFromName } from './vendor.js'
 
 // ---------- rooms ----------
 
@@ -79,6 +79,19 @@ function tableLists(v: unknown, errors: string[]): MysteryCase['table'] {
   const label = (x: unknown, where: string) => (typeof x === 'string' && x.trim().length >= 3 && x.trim().length <= 60 ? x.trim() : (errors.push(`${where} must be text of 3-60 characters`), ''))
   const list = (x: unknown, where: string) => (Array.isArray(x) && x.length >= 2 && x.length <= 4 ? x.map((y, i) => label(y, `${where}[${i}]`)) : (errors.push(`${where} must list 2-4 wrong answers`), []))
   return { motive: label(v.motive, 'table.motive'), weapons: list(v.weapons, 'table.weapons'), motives: list(v.motives, 'table.motives') }
+}
+
+/** Whether a map tag is only the person's role or relation: no word of their name, every word from the role or a title. */
+function isRoleTag(tag: string, name: string, role: unknown): boolean {
+  const words = norm(tag).split(' ').filter(w => w && w !== 'the')
+  const mine = new Set(norm(name).split(' '))
+  const job = new Set(typeof role === 'string' ? norm(role).split(' ') : [])
+  return words.length > 0 && !words.some(w => mine.has(w) && !TITLES.has(w)) && words.every(w => job.has(w) || TITLES.has(w))
+}
+/** The word of a name to call someone by: the last one nobody else shares (a surname, else a first name), else the last free one. */
+function nameTag(name: string, taken: ReadonlySet<string>, shared: ReadonlySet<string>): string | undefined {
+  const free = name.split(/\s+/).reverse().filter(w => w.length >= 2 && w.length <= 12 && !TITLES.has(norm(w)) && norm(w) !== 'the' && !taken.has(w.toLowerCase()))
+  return free.find(w => !shared.has(norm(w))) ?? free[0]
 }
 
 /** Room keys the model may write as the room's biome or its usual name ("manor", "The Library", "tavern"). */
@@ -157,7 +170,10 @@ export function normalizeCase(input: unknown): { raw: unknown; fixes: string[] }
   const ids = new Map<string, string>()
   const aliases: [string, unknown[]][] = []
   if (Array.isArray(c.suspects)) {
-    const tags = new Set<string>()
+    // Tags the model already chose are taken, wherever in the list they stand.
+    const tags = new Set<string>(c.suspects.flatMap(x => (isObj(x) && typeof x.tag === 'string' && x.tag.trim().length <= 12 && !isRoleTag(x.tag, String(x.name ?? ''), x.role) ? [x.tag.trim().toLowerCase()] : [])))
+    const everyone = [...c.suspects, c.victim]
+    const others = (me: unknown) => new Set(everyone.flatMap(x => (x !== me && isObj(x) && typeof x.name === 'string' ? norm(x.name).split(' ') : [])))
     c.suspects = c.suspects.map(s0 => {
       if (!isObj(s0)) return s0
       const s: Record<string, unknown> = { ...s0 }
@@ -170,8 +186,13 @@ export function normalizeCase(input: unknown): { raw: unknown; fixes: string[] }
       }
       const name = typeof s.name === 'string' ? s.name : ''
       if (typeof s.tag === 'string' && s.tag.trim().length > 12) {
-        const word = name.split(/\s+/).reverse().find(w => w.length >= 2 && w.length <= 12 && !TITLES.has(norm(w)) && !tags.has(w.toLowerCase()))
+        const word = nameTag(name, tags, others(s0))
         if (word) { note(`long tags shortened to a name word ("${s.tag.trim()}" -> "${word}")`); s.tag = word }
+      }
+      // Narration calls people by name, so a tag that only repeats their role ("Niece") takes a word of the name (#474).
+      if (typeof s.tag === 'string' && isRoleTag(s.tag, name, s.role)) {
+        const word = nameTag(name, tags, others(s0))
+        if (word) { note(`tags that repeated the role changed to the person's name ("${s.tag.trim()}" -> "${word}")`); s.tag = word }
       }
       if (typeof s.tag === 'string') tags.add(s.tag.trim().toLowerCase())
       if (typeof s.id === 'string') aliases.push([s.id, [s0.id, name, s.tag]])
@@ -211,7 +232,11 @@ export function normalizeCase(input: unknown): { raw: unknown; fixes: string[] }
       if (!isObj(x0)) return x0
       const x: Record<string, unknown> = { ...x0 }
       if (typeof x.id === 'string' && !ID_RE.test(x.id) && slug(x.id)) { note('ids lowercased'); x.id = slug(x.id) }
-      if (typeof x.icon === 'string') x.icon = x.icon.trim().toLowerCase()
+      // A clue's picture is the object itself; any word is accepted and matched to a drawing (#474).
+      const said = typeof x.icon === 'string' ? x.icon.trim().toLowerCase() : undefined
+      const shown = clueIcon(said, x.title, x.found)
+      if (said !== shown) note('clue pictures matched to their objects')
+      x.icon = shown
       x.room = room(x.room)
       for (const k of ['implicates', 'clears'] as const) if (x[k] !== undefined) x[k] = list(x[k], ref)
       if (typeof x.title === 'string' && x.title.trim().length > 18 && !fitsCard(x.title.trim())) {
@@ -725,7 +750,7 @@ Turns
 - When the detective FINDS a clue, include clue: ["<id>"] in the same mcp__loudroll__loudroll_world patch as the narration (the pane pins it to the clue board), and describe what they see. Do not explain what it means; let the player deduce.
 - Never narrate a look the loudroll_world answer did not confirm; say what changed and offer the closest look.
 - Questioning: put the suspect's answer in a speech bubble (say, under 140 characters) and show a reaction with an action: talk, sweat (nervous), glare (hostile), cower (afraid), jump (startled). One or two speakers per patch.
-- Moving rooms: scene {biome, name, clear: true} with the room's biome (parlor=manor, library=library, study=study, kitchen=kitchen, garden=garden, cellar=cellar, taproom=tavern) and the case's name for it; put the detective and whoever is in that room on the grid (suspect entity ids, kind npc, their sprite). Spread people out (2+ tiles apart). Items for clues (knife, scroll, gem, crown, cup, book, boot, glove, key, coin, potion, chest) may lie on the floor.
+- Moving rooms: scene {biome, name, clear: true} with the room's biome (parlor=manor, library=library, study=study, kitchen=kitchen, garden=garden, cellar=cellar, taproom=tavern) and the case's name for it; put the detective and whoever is in that room on the grid (suspect entity ids, kind npc, their sprite). Spread people out (2+ tiles apart). Items for clues may lie on the floor: the object's own sprite (knife, paddle, rope, bottle, candlestick, hammer, watch, scroll, gem, crown, cup, book, boot, glove, key, coin, potion, chest), else evidence; never a knife for something else.
 - The weather and light of the house: scene {weather: storm|rain|fog|snow, light: candle|dim} with no biome sets the mood without moving anyone. Weather stays until changed; light belongs to the room, so repeat it in the scene patch when you move rooms.
 - The case clock moves 10 minutes each turn on its own.
 
@@ -734,7 +759,7 @@ Accusation
 - /loudroll-mystery-suspect <name> high|low marks suspicion on the pane; /loudroll-mystery-notes shows the notebook.
 
 Before the case is sealed
-- If no case is sealed, invent an ORIGINAL case first and call mcp__loudroll__loudroll_case {action: "seal", case: {title, setting, victim: {name, role, found}, rooms: [3-6 room keys], roomNames?, roomArt?: {<room key>: how that room looks, 3-120 chars}, startRoom, clock: "HH:MM", suspects: [4-6 x {id, name, tag (12 chars max), role, sprite, look: how they look, 3-120 chars, personality, alibi, secret, motive}], culprit: <suspect id>, method, weapon, weaponWords?, motive, motiveWords?, timeline: [3-12 lines], clues: [6-10 x {id, title (18 max, or two short words), icon, room, found, reveals, implicates?: [ids], clears?: [ids], proves?: [means|motive|opportunity], redHerring?}], solution, table: {motive: short neutral label for the true motive, weapons: [2-4 wrong weapons], motives: [2-4 wrong motives]}}}. The table lists let friends accuse from their phones if the host opens the case to them: labels under 60 characters that name nobody (the weapon text is offered among them, so it names nobody either), and every wrong weapon must fit how the victim was found (a stabbing gets other blades, a poisoned cup other poisons), or the opening gives the answer away, yet share no word with the true weapon or its weaponWords (true weapon "poisoned tea": wrong ones "Arsenic in the brandy", "Foxglove tonic", never "Poisoned wine"). Keep every text field to one short sentence; the tool tidies a title or a look-alike weapon it can fix and says so. Rules the tool enforces: at least 3 honest clues implicate the culprit and together prove means, motive and opportunity; only redHerring clues may implicate an innocent; nothing clears the culprit. Write each clue's "found" text as what the detective sees, neutral, no conclusions. Sprites for people: butler, noble, lady, merchant, knight, king, cook, villager, mage, cleric, rogue, fighter (a body to start from). Each suspect's look is drawn on the board from your words, so write what a camera sees (build, hair, beard, glasses, hat, coat colours: "stern, square shoulders, grey moustache, tweed jacket"); two suspects must not read alike. When the setting is not a country house (a space liner, an inn, a lighthouse), give roomArt for every room, written the same way ("curved observation lounge, brushed steel, a wall viewport onto Saturn's rings"): it is drawn in place of the stock house rooms.
+- If no case is sealed, invent an ORIGINAL case first and call mcp__loudroll__loudroll_case {action: "seal", case: {title, setting, victim: {name, role, found}, rooms: [3-6 room keys], roomNames?, roomArt?: {<room key>: how that room looks, 3-120 chars}, startRoom, clock: "HH:MM", suspects: [4-6 x {id, name, tag (12 max: the name you call them by, never their job or relation), role, sprite, look: how they look, 3-120 chars, personality, alibi, secret, motive}], culprit: <suspect id>, method, weapon, weaponWords?, motive, motiveWords?, timeline: [3-12 lines], clues: [6-10 x {id, title (18 max, or two short words), icon (one word for the object itself: paddle, rope, bottle, letter...), room, found, reveals, implicates?: [ids], clears?: [ids], proves?: [means|motive|opportunity], redHerring?}], solution, table: {motive: short neutral label for the true motive, weapons: [2-4 wrong weapons], motives: [2-4 wrong motives]}}}. The table lists let friends accuse from their phones if the host opens the case to them: labels under 60 characters that name nobody (the weapon text is offered among them, so it names nobody either), and every wrong weapon must fit how the victim was found (a stabbing gets other blades, a poisoned cup other poisons), or the opening gives the answer away, yet share no word with the true weapon or its weaponWords (true weapon "poisoned tea": wrong ones "Arsenic in the brandy", "Foxglove tonic", never "Poisoned wine"). Keep every text field to one short sentence; the tool tidies a title or a look-alike weapon it can fix and says so. Rules the tool enforces: at least 3 honest clues implicate the culprit and together prove means, motive and opportunity; only redHerring clues may implicate an innocent; nothing clears the culprit. Write each clue's "found" text as what the detective sees, neutral, no conclusions. Testimony points at someone by a detail (a limp, a smell, a coat), never by their name. Sprites for people: butler, noble, lady, merchant, knight, king, cook, villager, mage, cleric, rogue, fighter (a body to start from). Each suspect's look is drawn on the board from your words, so write what a camera sees (build, hair, beard, glasses, hat, coat colours: "stern, square shoulders, grey moustache, tweed jacket"); two suspects must not read alike. When the setting is not a country house (a space liner, an inn, a lighthouse), give roomArt for every room, written the same way ("curved observation lounge, brushed steel, a wall viewport onto Saturn's rings"): it is drawn in place of the stock house rooms.
 - The seal stages the opening (everyone gathered in the start room). Then open: 3-4 sentences on the body and the night, one short line introducing each suspect, and "What do you do?".
 
 ${caseDigest(world)}

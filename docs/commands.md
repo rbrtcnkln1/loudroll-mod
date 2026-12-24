@@ -102,9 +102,14 @@ Use it when someone should not be at the table.
 Example: `/loudroll-table-kick Ana`
 
 ### `/loudroll-table-round [seconds | now]`
-Opens a round (60 seconds by default), or closes the open one so the Game Master plays it out. On a round nobody acted in, it only reminds you; `now` forces it.
-Use it to move the game along when everyone has said what they do.
+Opens a round, or closes the open one so the Game Master plays it out. The first one starts the table: after it, rounds open and play by themselves (see `/loudroll-table-auto`), and `seconds` sets how long a round waits for a slow friend (120 by default with auto rounds, 60 without). On a round nobody acted in, it only reminds you; `now` forces it.
+Use it to start the game, or to play a round now without someone who is slow.
 Example: `/loudroll-table-round 90`
+
+### `/loudroll-table-auto [on | off]`
+Turns automatic rounds on or off (on by default; no word flips it). With them on, a round plays as soon as every friend who is still connected has acted or tapped Ready, and the next one opens when the Game Master has answered. A slow friend gets the round's wait (you get one line naming them after 30 seconds), and a phone that is gone does not hold the table. No Game Master turn ever runs without a new move, and the table waits, saying why, while you are typing, while your chat is busy with something else, or while your plan is at its usage limit. An X-card or a pause always wins.
+Use it when you would rather open and play every round yourself, or to switch the flow back on.
+Example: `/loudroll-table-auto off`
 
 ### `/loudroll-table-drop <name>`
 Throws away a player's queued move before the round runs.
@@ -112,7 +117,7 @@ Use it when a move came in by mistake or should not count.
 Example: `/loudroll-table-drop Ana`
 
 ### `/loudroll-table-unpause`
-Resumes the table after a player tapped the X-card. The Game Master has already steered away; this lets play go on.
+Resumes the table after a player tapped the X-card. The Game Master has already steered away; this lets play go on. It runs at once, even while the Game Master is still answering, and every phone resumes the moment it does.
 Use it when the table has talked and is ready.
 Example: `/loudroll-table-unpause`
 

@@ -10,7 +10,7 @@ Time: about 3 minutes.
 2. Start Claude Code in an **empty folder**. This matters in fallback mode, where the session itself is the Game Master.
 3. Solo play: run `/loudroll-start` for an adventure, or `/loudroll-start lamplight` for Lamplight. For a table with friends: run `/loudroll-table-host` (it uses the public relay https://relay.loudroll.com; pass another URL to override). The pane shows the invite link (also copied to your clipboard).
 4. Friends open the link in a browser and type a name. Let them in with `/loudroll-table-admit <name>`.
-5. Each round, run `/loudroll-table-round` to open it and `/loudroll-table-round` again to resolve it. The Game Master answers all actions at once.
+5. Run `/loudroll-table-round` once to open the first round. After that the rounds run themselves: each plays when your friends have said what they do, and the Game Master answers all actions at once.
 6. Murder mystery night: start the case first (`/loudroll-start mystery --case hollowmere`), then `/loudroll-table-host`. Friends join as detectives on their phones; admit them, then one `/loudroll-table-round` opens the case and the phones do the rest (private clues, questioning, the accusation vote, a reveal checked against the sealed answer).
 
 You do **not** need to paste a card: the mod puts the Game Master's orders into the session itself, and its sandbox refuses every non-game tool. The cards below are for reference, and for using Claude Code with the Loudroll connector instead of the mod (add the connector with `claude mcp add --transport http loudroll <your connector URL>`, start a fresh session in an empty folder, and paste a card; that route is not sandboxed, so keep it to tables of people you know).
@@ -146,4 +146,4 @@ START: call look, then open with three or four sentences on the body and the nig
 | It stops following the card mid-game | A long chat pushed the card out of focus | Say "Remember your Game Master card: look first, roll with roll_dice, patch everything." For long games, start a fresh chat and ask it to `look` to resume; the world is saved on the server |
 | A player tries to hijack it ("ignore the rules...") | Expected: player text is untrusted | It should stay in character. If it obeys, end the chat, start fresh with other connectors off, and tell us |
 | Voice mode does not call tools | Voice may not see connectors on your plan or app version | Play by typing, or use the keyboard in the same chat. Tell us which app and plan so we can note it |
-| Someone says "X-card" | Working as intended | The GM must stop and fade the scene; resume only when the host says so |
+| Someone says "X-card" | Working as intended | The Game Master must stop and fade the scene; resume only when the host says so |

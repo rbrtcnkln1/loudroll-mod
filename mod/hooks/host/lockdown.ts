@@ -7,6 +7,7 @@
 //   on('tool.call', guard).catch(($, e, next) => next.called ? next(e) : { deny })
 // so a guard that throws or overruns refuses instead of letting the tool run.
 
+import { isNotes } from './handover'
 import { looksLikeHostReport } from './report'
 
 export const GAME_TOOLS: readonly string[] = [
@@ -15,6 +16,9 @@ export const GAME_TOOLS: readonly string[] = [
   'mcp__loudroll__loudroll_look',
   'mcp__loudroll__loudroll_island',
 ]
+
+/** The tools the GM agent is given: every schema is re-read on every model call, so the island tool goes only to an island's Game Master (#254). */
+export const gmTools = (island: boolean): readonly string[] => (island ? GAME_TOOLS : GAME_TOOLS.filter(t => t !== 'mcp__loudroll__loudroll_island'))
 
 /** The GM agent type this mod registers (`<plugin>:<name>`). */
 export const DM_AGENT_TYPE = 'loudroll:gm'
@@ -61,6 +65,7 @@ export const GM_ONLY_REASON =
  *
  * The GM's handback is its narration (#427): a host-shaped one is refused up to MAX_REPORT_REFUSALS times in a row
  * (`reportRefusals`, kept by the caller), so a GM that will not comply cannot loop; turn.complete withholds what gets through.
+ * Its private hand-over notes (#254, ./handover.ts) are written in that shape on purpose and never reach a player.
  */
 export function lockdownDecision(input: { tool: string; subagent_type?: unknown; agentId?: unknown; message?: unknown }, live: boolean, gm: 'agent' | 'main' = 'agent', ownSpawn = false, reportRefusals = 0): string | null {
   if (!live) return null
@@ -72,7 +77,7 @@ export function lockdownDecision(input: { tool: string; subagent_type?: unknown;
   // refused, even while agent.offer shows it for a resume (#279).
   if ((input.tool === 'Agent' || input.tool === 'Task') && input.subagent_type === DM_AGENT_TYPE && ownSpawn) return null
   if (input.tool === HANDBACK_TOOL && typeof input.agentId === 'string' && input.agentId !== '') {
-    return typeof input.message === 'string' && reportRefusals < MAX_REPORT_REFUSALS && looksLikeHostReport(input.message) ? REPORT_REFUSED : null
+    return typeof input.message === 'string' && reportRefusals < MAX_REPORT_REFUSALS && looksLikeHostReport(input.message) && !isNotes(input.message) ? REPORT_REFUSED : null
   }
   return LOCKED_REASON
 }

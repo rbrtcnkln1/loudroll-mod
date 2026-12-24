@@ -7,7 +7,7 @@
 import { BUILD_COMMAND } from './build'
 import { GAMES, START_COMMAND } from './commands'
 import { type SaveEntry, agoText, entryOf, idFor, kindOf } from './saves'
-import type { TabletopWorld } from './vendor.js'
+import { CLAUDE_CODE_TODAY, type TabletopWorld } from './vendor.js'
 
 export type HomeSave = { id: string; title: string; kind: string; scene: string; ago: string; cmd: string }
 
@@ -114,7 +114,7 @@ export function frontWelcome(m: HomeModel, opts: { intro?: string[]; running?: b
   const games = GAMES.map(g => g.id).join(' | ')
   return [
     ...(opts.intro ?? []),
-    'Welcome to Loudroll: game night with an AI Game Master. Here is what to do next:',
+    `Welcome to Loudroll: game night. ${CLAUDE_CODE_TODAY} To run it yourself, use loudroll.com/build. Next:`,
     ...(opts.running ? ['  A game is running now. /loudroll-end leaves it saved and brings you back to the start screen; every game keeps its own save.'] : []),
     ...(m.saves.length ? [`  Pick up where you left off: ${m.saves[0]!.cmd}   (${m.saves[0]!.title}${m.saves.length > 1 ? `; ${m.saves.length - 1} more saved game${m.saves.length > 2 ? 's' : ''} are on the start screen` : ''})`] : []),
     `  Start a game:       /${START_COMMAND} <game>      games: ${games}`,

@@ -34,11 +34,12 @@ export function splitForRecap<M extends RecapMessage>(messages: readonly M[], ke
 export const isRecapRequest = (instructions: string | undefined): boolean => !!instructions && instructions.trim().startsWith(RECAP_MARK)
 
 /**
- * The instructions the mod asks for a recap with: the mark, then the story instructions. The mod's session.compact
- * hook swaps them for the split (older turns only, story instructions); if the engine ever runs the compaction without
- * that hook, the summariser still gets the story instructions rather than a bare mark.
+ * The instructions the mod asks for a recap with: the mark, then the story instructions. For a typed
+ * `/compact loudroll:recap` the mod's session.compact hook swaps them for the split (older turns only, the rest kept as it
+ * is). The engine skips that hook for the mod's own request (re-entry; seen in a real terminal session, 2026-12-23), so
+ * there the summariser is asked to copy the last turns itself.
  */
-export const recapRequest = (title: string) => `${RECAP_MARK}\n${recapInstructions(title)}`
+export const recapRequest = (title: string) => `${RECAP_MARK}\n${recapInstructions(title)} Then, under the line "The last ${RECAP_KEEP} turns, word for word:", copy the last ${RECAP_KEEP} things the player wrote and your full replies to them exactly as they are (these do not count toward the 300 words).`
 
 /** The engine's refusal when the session cannot compact from a plugin at all (headless -p / SDK); any other refusal is retried. */
 export const isCompactUnsupported = (err: unknown): boolean => /headless|not available/i.test(String((err as Error)?.message ?? err))

@@ -1,6 +1,8 @@
 # Loudroll for Claude Code
 
-Game night with an AI Game Master. Claude runs the story, a little 8-bit pixel world acts it out above your prompt, and your friends can join from a link on their phone. Solo play needs nothing but Claude Code.
+Be the Game Master, and let Claude help you build the world, the story, and the heroes and villains. Or let Claude run the game, so everyone gets to play.
+
+In Claude Code today, Claude is the Game Master: it runs the story, a little 8-bit pixel world acts it out above your prompt, and your friends can join from a link on their phone. Solo play needs nothing but Claude Code. To be the Game Master yourself, use [loudroll.com/build](https://loudroll.com/build) in your browser.
 
 ## Install
 
@@ -48,7 +50,7 @@ Your Claude Code is the only Game Master. Friends need no Claude and no install.
 1. Start a game, then type `/loudroll-table-host`. The invite link is copied and shown in the pane.
 2. Send the link. Friends open it, type a name and ask to join.
 3. Let them in with `/loudroll-table-admit <name>`. Remove someone with `/loudroll-table-kick <name>`.
-4. `/loudroll-table-round` opens a round (60 seconds by default). Everyone says what they do. Run it again, or wait for the timer, and the Game Master plays the round out.
+4. `/loudroll-table-round` opens the first round. Everyone says what they do. From then on the rounds run by themselves: a round plays as soon as every connected friend has acted or tapped Ready, and the next one opens when the Game Master has answered. Someone slow? `/loudroll-table-round` plays the round now, or it plays by itself after 2 minutes. Prefer to run every round yourself? `/loudroll-table-auto off`.
 5. `/loudroll-table-unhost` stops hosting. Your online table stays saved for 30 days after its last game. `/loudroll-end` stops it too.
 
 If the pane says the table is waiting, `/loudroll-table-retry` wakes the Game Master. If a player taps the X-card, the table pauses until you run `/loudroll-table-unpause`.

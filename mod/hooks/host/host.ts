@@ -9,8 +9,10 @@ import type { RoundAction } from './escape'
 import { normalizeRelayUrl, RelayClient, RelayError } from './client'
 import type { SpectatorLink } from './client'
 import type { Fetch, HostEvent, ReadyInfo, RelayRound, RollRecord, Seat } from './client'
+import type { Hand } from './handover'
 import type { TabletopPatch, TabletopRoll, TabletopWorld } from '../../types'
 import type { MysteryTableState } from '../hostmystery'
+import type { AutoState } from './autoflow'
 import { claimsOutcome } from '../vendor.js'
 
 export const POLL_MS = 2000
@@ -71,6 +73,10 @@ export type HostState = {
   gameCount?: number
   /** A hosted murder mystery once the case is open (#302): what rebuilds its engine after a reload. */
   mystery?: MysteryTableState
+  /** The automatic round flow (#638, ./autoflow.ts); absent on a save from before it (autoOf fills it in). */
+  auto?: AutoState
+  /** The change of Game Master agent between rounds (#254, ./handover.ts). Counts and the players' own words only: never the notes. */
+  hand?: Hand
 }
 
 export type PollResult = {
@@ -195,6 +201,8 @@ export class Host {
 
   /** Set by drainActions when the relay's round is closed but ours still says open. */
   private closedByRelay = false
+  /** The relay closed the open round itself (everyone was ready on an auto-resolve round): it still needs resolving here. */
+  get relayClosed(): boolean { return this.closedByRelay }
 
   /** Reads actions past lastActionId; keeps those of the open round. Also notes who is ready and any safety pause. */
   private async drainActions(out?: PollResult): Promise<number> {

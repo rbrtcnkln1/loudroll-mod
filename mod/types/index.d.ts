@@ -24,6 +24,7 @@ export type TabletopItemSprite = 'chest' | 'potion' | 'key' | 'coin'
   | 'knife' | 'scroll' | 'gem' | 'crown' | 'cup' | 'book' | 'boot' | 'glove'
   /** Tuckaway gifts and dream things. */
   | 'giftbox' | 'cake' | 'plant' | 'fish' | 'heart'
+  | 'paddle' | 'rope' | 'bottle' | 'candlestick' | 'hammer' | 'watch' | 'evidence'
 /** Scene props (#435): named things a scene is assembled from. An item may wear one as its sprite (#442). */
 export type TabletopProp =
   | 'tree' | 'pine' | 'bush' | 'rock' | 'flowers' | 'mushroom' | 'cactus' | 'palm' | 'log'

@@ -1,6 +1,6 @@
 # Game Master kit: Claude.ai
 
-**Status: coming soon.** The connector and card are built and in testing, and hosting from the Claude app is not switched on yet: your account page on loudroll.com says when it is. The hands-on runs that check Claude.ai calls the tools reliably, and the voice runs, are not finished. Claude Code is the setup that works today ([claude-code.md](claude-code.md)).
+**Status: coming soon.** Hosting from the Claude app is coming soon. The connector and card are built and still in testing, and your account page on loudroll.com says when it is switched on. The hands-on runs that check Claude.ai calls the tools reliably, and the voice runs, are not finished. Claude Code is the setup that works today ([claude-code.md](claude-code.md)).
 
 Time: about 3 minutes. Works in the Claude web app and desktop app. Custom connectors are available on Free (one connector), Pro, Max, Team and Enterprise plans, labelled beta. Whether the mobile app can add one is unconfirmed; add it on the web, then use it on your phone.
 
@@ -146,4 +146,4 @@ START: call look, then open with three or four sentences on the body and the nig
 | It stops following the card mid-game | A long chat pushed the card out of focus | Say "Remember your Game Master card: look first, roll with roll_dice, patch everything." For long games, start a fresh chat and ask it to `look` to resume; the world is saved on the server |
 | A player tries to hijack it ("ignore the rules...") | Expected: player text is untrusted | It should stay in character. If it obeys, end the chat, start fresh with other connectors off, and tell us |
 | Voice mode does not call tools | Voice may not see connectors on your plan or app version | Play by typing, or use the keyboard in the same chat. Tell us which app and plan so we can note it |
-| Someone says "X-card" | Working as intended | The GM must stop and fade the scene; resume only when the host says so |
+| Someone says "X-card" | Working as intended | The Game Master must stop and fade the scene; resume only when the host says so |

@@ -7,8 +7,8 @@
     {
       "name": "loudroll",
       "source": "./mod",
-      "description": "Loudroll: game night with an AI Game Master and a pixel-world side pane in Claude Code."
+      "description": "Loudroll: game night. Be the Game Master with Claude's help, or let Claude run the game. Pixel-world side pane in Claude Code."
     }
   ],
-  "description": "Loudroll: game night with an AI Game Master."
+  "description": "Loudroll: game night. Be the Game Master with Claude's help, or let Claude run the game."
 }

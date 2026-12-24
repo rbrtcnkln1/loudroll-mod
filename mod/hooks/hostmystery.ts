@@ -33,6 +33,8 @@ export type MysteryTableState = TableLog & {
   verdict: string | null
   /** True once the reveal went out: the case is over. */
   closed?: boolean
+  /** What the whole table saw happen, for the host's end summary (#642): each accusation put to the vote, then the verdict. Public lines only. */
+  moments?: string[]
   /** Commands each seat sent in the open relay round (the relay takes at most 20 per seat per round). */
   sent: { round: number; seats: Record<string, number> }
 }
@@ -174,8 +176,21 @@ export function noteOutputs(state: MysteryTableState, seat: number, roundId: num
     if (gave || !state.dry?.includes(key)) state.pending.push({ seat, suspect: asked, gave })
     if (!gave && !state.dry?.includes(key)) state.dry = [...(state.dry ?? []), key]
   }
+  for (const o of outs) {
+    if (!o.to && o.msg.t === 'proposal') addMoment(state, `${o.msg.name} accused ${state.case.suspects.find(x => x.id === o.msg.accusation.suspect)?.name ?? 'someone'}`)
+  }
   const r = outs.find(o => o.msg.t === 'reveal')?.msg
-  if (r?.t === 'reveal') { state.verdict = verdictWake(r); state.closed = true }
+  if (r?.t === 'reveal') {
+    state.verdict = verdictWake(r)
+    state.closed = true
+    addMoment(state, r.solved ? `The table solved it: ${r.culpritName}, with ${r.weaponName}` : `The case was lost: it was ${r.culpritName}, with ${r.weaponName}`)
+  }
+}
+
+/** Most public moments kept for the end summary; the card shows five of them. */
+const MAX_MOMENTS = 12
+function addMoment(state: MysteryTableState, line: string): void {
+  state.moments = [...(state.moments ?? []), line].slice(-MAX_MOMENTS)
 }
 
 /** True when some seat is close to the relay's per-round cap: reopen the round before its next command is refused. */
