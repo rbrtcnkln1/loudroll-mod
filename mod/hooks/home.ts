@@ -114,11 +114,11 @@ export function frontWelcome(m: HomeModel, opts: { intro?: string[]; running?: b
   const games = GAMES.map(g => g.id).join(' | ')
   return [
     ...(opts.intro ?? []),
-    `Welcome to Loudroll: game night. ${CLAUDE_CODE_TODAY} To run it yourself, use loudroll.com/build. Next:`,
+    `Welcome to Loudroll: game night. ${CLAUDE_CODE_TODAY} Next:`,
     ...(opts.running ? ['  A game is running now. /loudroll-end leaves it saved and brings you back to the start screen; every game keeps its own save.'] : []),
     ...(m.saves.length ? [`  Pick up where you left off: ${m.saves[0]!.cmd}   (${m.saves[0]!.title}${m.saves.length > 1 ? `; ${m.saves.length - 1} more saved game${m.saves.length > 2 ? 's' : ''} are on the start screen` : ''})`] : []),
     `  Start a game:       /${START_COMMAND} <game>      games: ${games}`,
-    `  Build your own:     /${BUILD_COMMAND}`,
+    `  Build your own:     /${BUILD_COMMAND}   (and run it yourself: pick "I run it, Claude helps")`,
     '  Play with friends:  /loudroll-table-host   (opens your table and copies an invite link)',
     '  Handy:              /loudroll-x pauses the scene   /loudroll-music on|off   /loudroll-pane show|hide   /loudroll-help lists everything',
   ].join('\n')

@@ -48,7 +48,7 @@ export interface LoudrollCommand {
 export const COMMANDS: readonly LoudrollCommand[] = [
   { name: FRONT_COMMAND, sub: 'front', group: 'Start here', description: 'Open Loudroll: pick a game, resume yours or see what to do next' },
 
-  { name: START_COMMAND, sub: 'start', group: 'Play', description: 'Start a game: adventure, lamplight, mystery, tuckaway and more', argumentHint: '<game> [title]   games: adventure | lamplight | mystery | tuckaway | cozy-village | haunted-house   or --pack <file.json> | --campaign <name>' },
+  { name: START_COMMAND, sub: 'start', group: 'Play', description: 'Start a game: adventure, lamplight, mystery, tuckaway and more', argumentHint: '<game> [title]   games: adventure | lamplight | mystery | tuckaway | cozy-village | haunted-house   or --pack <file.json> | --campaign <name> [--gm claude|me|alone]' },
   { name: 'loudroll-resume', sub: 'resume', group: 'Play', description: 'Pick a saved game back up (each game keeps its own save)', argumentHint: '[game]' },
   { name: 'loudroll-end', sub: 'end', group: 'Play', description: 'Leave to the Loudroll start screen; the game stays saved and its music stops' },
   { name: 'loudroll-x', sub: 'x', group: 'Play', description: 'Pause the scene right now (the X-card): the Game Master backs off' },
@@ -59,6 +59,7 @@ export const COMMANDS: readonly LoudrollCommand[] = [
   { name: 'loudroll-build-pack', sub: 'create', group: 'Build your own game', description: 'Make a shareable game file from a few questions (for creators)', argumentHint: '[pitch]' },
   { name: 'loudroll-build-keep', sub: 'keep', group: 'Build your own game', description: 'Save places and characters from this game into your own game', argumentHint: '[ids | all]' },
 
+  { name: 'loudroll-table-gm', sub: 'gm', group: 'Play with friends', description: 'You run the game: ask Claude for a place, a character or a twist', argumentHint: '<what you need> | link | approve <n> [later] | edit <n> <text> | reject <n> | stop', game: 'table' },
   { name: 'loudroll-table-host', sub: 'host', group: 'Play with friends', description: 'Open your table to friends and get an invite link', argumentHint: '[relay URL] [--fallback]', game: 'table' },
   { name: 'loudroll-table-invite', sub: 'invite', group: 'Play with friends', description: 'Copy the invite link again', game: 'table' },
   { name: 'loudroll-table-admit', sub: 'admit', group: 'Play with friends', description: 'Let a waiting player join your table', argumentHint: '<name>', game: 'table' },

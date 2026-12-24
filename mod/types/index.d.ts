@@ -660,6 +660,8 @@ declare module 'claude-code' {
       hudOn: boolean
       /** Host mode: the relayed campaign this session hosts (hooks/host/host.ts HostState), or null. Holds the host secret; never shown. */
       host: { campaignId: string; ended: string | null; [k: string]: unknown } | null
+      /** #658: the table the user runs as the Game Master with this session's Claude helping (hooks/gm/table.ts), or null. Holds the host secret; never shown. */
+      gmTable: { v: 1; campaignId: string; hostToken: string; relay: string; site: string; invite: string; title: string; who: 'me' | 'alone'; helperKey: string | null } | null
       /** Host mode: how the Game Master is woken and which loop it is. */
       gm: { mode: 'agent' | 'main'; agentId: string | null; model: string | null; waking: number | null; turnId: string | null; lastRound: number; retry?: { roundId: number; prompt: string } | null; stalled?: boolean; warming?: boolean } | null
       /** Playtest observer: on/off, the last 50 issues (compact summary), and when the Game Master was last briefed. */

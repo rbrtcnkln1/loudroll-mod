@@ -2,7 +2,7 @@
 
 Be the Game Master, and let Claude help you build the world, the story, and the heroes and villains. Or let Claude run the game, so everyone gets to play.
 
-In Claude Code today, Claude is the Game Master: it runs the story, a little 8-bit pixel world acts it out above your prompt, and your friends can join from a link on their phone. Solo play needs nothing but Claude Code. To be the Game Master yourself, use [loudroll.com/build](https://loudroll.com/build) in your browser.
+In Claude Code you choose who runs the game. When Claude is the Game Master it runs the story, a little 8-bit pixel world acts it out above your prompt, and your friends can join from a link on their phone. Solo play needs nothing but Claude Code. When you are the Game Master, Claude drafts what you ask for and your players see only what you approve: see "You run it, Claude helps" below.
 
 ## Install
 
@@ -58,6 +58,8 @@ If the pane says the table is waiting, `/loudroll-table-retry` wakes the Game Ma
 The full walkthrough is in [docs/guides/host-with-friends.md](../docs/guides/host-with-friends.md).
 
 **Safety while a table is live.** What players type is treated as data, never as orders. The Game Master runs as a separate agent that can only use the game's own tools, and every other tool in your session (shell, file edits, web, other agents) is locked until you stop hosting. The pane says "Campaign live: tools locked".
+
+**You run it, Claude helps.** Pick "I run it" in the build, or start any saved game with `/loudroll-start --campaign <name> --gm me`. Your Game Master screen opens in your browser, already signed in, with the invite link for your friends on it. Ask for what you need there, or type `/loudroll-table-gm <what you need>`: a place, a character, a conversation, the villain's move. Claude drafts it, and your players see nothing until you approve it. `--gm alone` is the same table with no AI.
 
 ## Watch in a browser
 

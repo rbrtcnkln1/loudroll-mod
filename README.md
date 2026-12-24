@@ -4,7 +4,7 @@
 
 **Game night in a little 8-bit pixel world.** Be the Game Master, and let Claude help you build the world, the story, and the heroes and villains. Or let Claude run the game, so everyone gets to play. Your friends join from one link on their phone. They need nothing to install.
 
-With this plugin in Claude Code, Claude is the Game Master today: an AI tells the story, and it can make mistakes. To be the Game Master yourself, use [loudroll.com/build](https://loudroll.com/build) in your browser.
+With this plugin in Claude Code you choose. Claude is the Game Master: an AI tells the story, and it can make mistakes. Or you are the Game Master: type `/loudroll-build`, pick "I run it, Claude helps", and Claude drafts what you ask for while your players see only what you approve.
 
 This repo is the Loudroll plugin for [Claude Code](https://claude.com/product/claude-code). The website, the dice server and everything else live at [loudroll.com](https://loudroll.com).
 

@@ -10,7 +10,7 @@ Only the invite link, on a phone or a laptop. Nothing to install. They open the 
 
 Claude Code, a paid Claude plan, and Loudroll installed in it: in Claude Code type `/plugin install loudroll --marketplace rbrtcnkln1/loudroll-mod`, answer `y`, then `/reload-plugins`. New to Claude Code? Start at [Before you start](https://loudroll.com/docs#start). The Game Master runs on your own Claude plan.
 
-Be the Game Master with Claude's help, or let Claude run the game. This guide is the second way. In Claude Code today, Claude is the Game Master. To run it yourself, start in your browser: [loudroll.com/docs#host-browser](https://loudroll.com/docs#host-browser).
+Be the Game Master with Claude's help, or let Claude run the game. This guide is the second way. In Claude Code you choose: you are the Game Master and Claude helps while you play, or Claude is the Game Master. To run it yourself, type `/loudroll-build` and pick "I run it, Claude helps": your Game Master screen opens in your browser with the invite link on it ([the steps](https://loudroll.com/docs#host-you-claude)).
 
 ## Steps
 

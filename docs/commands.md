@@ -26,7 +26,7 @@ Example: `/loudroll`
 ## Play
 
 ### `/loudroll-start <game> [title]`
-Starts a game; the Game Master takes over, the pixel world opens above your prompt. Name the game first: `adventure`, `lamplight` (a gentle bedtime story, `--sleep N` sets its length), `mystery` (`--case hollowmere|kettle`, `--difficulty cozy|classic`), `tuckaway` (an island name), `cozy-village` or `haunted-house`. A title can follow the game. With no game, or one it does not know, it shows the picker and the start screen. Your own: `--pack <file.json>` plays a game file, `--campaign <name>` plays a game you built with `/loudroll-build`.
+Starts a game; the Game Master takes over, the pixel world opens above your prompt. Name the game first: `adventure`, `lamplight` (a gentle bedtime story, `--sleep N` sets its length), `mystery` (`--case hollowmere|kettle`, `--difficulty cozy|classic`), `tuckaway` (an island name), `cozy-village` or `haunted-house`. A title can follow the game. With no game, or one it does not know, it shows the picker and the start screen. Your own: `--pack <file.json>` plays a game file, `--campaign <name>` plays a game you built with `/loudroll-build`; who runs it was picked in the build, and `--gm claude`, `--gm me` (you, with Claude helping) or `--gm alone` (you, no AI) changes that for this start.
 Use it to begin a game. After one is saved, `/loudroll-resume` brings it back.
 Example: `/loudroll-start adventure The Cheese Heist`
 
@@ -86,6 +86,11 @@ Opens your table to friends. The invite link is copied and shown in the pane. By
 Use it after you start a game. While a table is live only the game tools run, so a player's text cannot make Claude do anything else.
 Example: `/loudroll-table-host`
 
+### `/loudroll-table-gm [what you need]`
+For a game **you** run ("I run it, Claude helps"). Say what you need and Claude drafts it: a place, a character, a conversation, the villain's move. The drafts show on your Game Master screen and in the pane; your players see nothing until you approve one.
+`link` opens your Game Master screen again (a new one-time link; the old screen is signed out). It also opens a table again that had closed. `approve <n>`, `approve <n> later`, `edit <n> <new text>` and `reject <n>` deal with a draft from here. `stop` ends Claude's help; `help` turns it on, also for a game you started without AI. After a restart, plain `/loudroll-table-gm` picks your last table up again.
+Example: `/loudroll-table-gm a new place under the bridge`
+
 ### `/loudroll-table-invite`
 Copies the invite link again.
 Use it when you lost the link or need to send it to someone new.
@@ -132,7 +137,7 @@ Use it before or while you host. While a table is live you cannot ask the Game M
 Example: `/loudroll-table-world A floating night market on a sleeping whale: lantern stalls, rope bridges, vendors selling bottled weather.`
 
 ### `/loudroll-table-handoff [cancel]`
-Passes hosting to a player who runs Claude Code. It pauses the table, then prints a one-time code line (`/loudroll-table-take <tableId>.<code>`) to send them privately, plus a read-only link so you can keep watching. The code lasts 15 minutes, works once and burns after three wrong tries. When they take over, your host token stops working at once; the players keep their seats. Refused while a round is open (resolve it first), for a murder mystery (the sealed case lives only in the host's session) and for a table that belongs to an account. `cancel` withdraws the offer.
+Passes hosting to a player who runs Claude Code. It pauses the table, then prints a one-time code line (`/loudroll-table-take <tableId>.<code>`) to send them privately, plus a read-only link so you can keep watching. The code lasts 15 minutes, and works once. When they take over, your host token stops working at once; the players keep their seats. Refused while a round is open (resolve it first), for a murder mystery (the sealed case lives only in the host's session) and for a table that belongs to an account. `cancel` withdraws the offer.
 Use it when the person with the best seat for the Game Master changes mid-night.
 Example: `/loudroll-table-handoff`
 

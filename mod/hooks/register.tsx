@@ -72,6 +72,8 @@ import { Host, syncPatch } from './host/host'
 import { TYPING_HOLD_MS, autoLine, autoOf, autoStep, noteHold } from './host/autoflow'
 import type { AutoState, HostSession } from './host/autoflow'
 import { Mirror, PUSH_MS as MIRROR_PUSH_MS, viewLink, type MirrorIntent } from './mirror/mirror'
+import { gmAsk, gmAttachAgain, gmCommand, gmDetach, gmPane, gmStart, type LiveIo } from './gm/live'
+import { DESK_TOOL, DESK_TOOL_SPEC, DRAFT_TIMEOUT_MS, DRAFT_TOKENS, gmFlag, whoRuns, type GmTable } from './gm/table'
 import { detectivesPatch, stageCommand } from './hoststage'
 import { CASE_ROUND_SECONDS, detectiveNames, gameEvents, hostableMystery, hostedMysteryPrompt, interviewWake, needsRollover, noteOutputs, openingWake, stylesOf, traitsOf } from './hostmystery'
 import type { MysteryTableState } from './hostmystery'
@@ -121,6 +123,9 @@ const LOAD_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2
 /** Host mode: the hosted campaign (holds the host secret) and the Game Master's wake state. */
 const hostRef = atom({ plugin: 'loudroll', key: 'host' } as const, null as { campaignId: string; ended: string | null; [k: string]: unknown } | null)
 type GmState = { mode: 'agent' | 'main'; agentId: string | null; model: string | null; waking: number | null; turnId: string | null; lastRound: number; retry?: { roundId: number; prompt: string } | null; stalled?: boolean; warming?: boolean }
+/** #658: the table the user runs as the Game Master, with this session helping (./gm). */
+const gmTableRef = atom({ plugin: 'loudroll', key: 'gmTable' } as const, null as GmTable | null)
+const GM_TABLE_KEY = 'gm-table'
 const gmRef = atom({ plugin: 'loudroll', key: 'gm' } as const, null as GmState | null)
 /** The last turns' timeline (./perf.ts, /loudroll-perf): the ring lives in module memory and is written here once per turn end, so a reload keeps it. Times and tool names only, never the player's words. */
 const perfRef = atom({ plugin: 'loudroll', key: 'perf' } as const, [] as PerfTurn[])
@@ -2161,7 +2166,7 @@ async function takeCommand($: EngineInterface, arg: string): Promise<CommandOut>
   try {
     taken = await Host.take(fetchVia($), relayArg || DEFAULT_RELAY, id, code, await $.clock.now())
   } catch (e) {
-    if (e instanceof RelayError && (e.code === 'no_handoff' || e.code === 'bad_handoff_code')) return { text: 'That handoff code did not work. It lasts 15 minutes, works once, and burns after three wrong tries. Ask the host for a fresh /loudroll-table-handoff.' }
+    if (e instanceof RelayError && (e.code === 'no_handoff' || e.code === 'bad_handoff_code')) return { text: 'That handoff code did not work. It lasts 15 minutes and works once. Ask the host for a fresh /loudroll-table-handoff.' }
     return { text: e instanceof RelayError ? `Relay said no: ${e.code}` : String((e as Error)?.message ?? e) }
   }
   const { host: h, narration } = taken
@@ -2346,13 +2351,59 @@ export function campaignOf(w: TabletopWorld | null | undefined): Campaign | null
 const TELL_HOST_INVITE = 'Tell the host, in plain words: the invite link is in the pane (and copied, if the line above says so); they send it to their friends, who open it on loudroll.com, pick a hero and ask to join. The host lets each one in with /loudroll-table-admit <name>, then /loudroll-table-round starts play. Do not repeat or guess the link.'
 const withCampaign = <T,>(w: TabletopWorld | null | undefined, f: (c: Campaign) => T): T | null => { const c = campaignOf(w); return c ? f(c) : null }
 
+/** A host pass from the linked loudroll.com account for a table a person runs (#485 U7): 'new' for a new table, or a table's id for its next sitting. */
+async function gmPass($: EngineInterface, relay: string, cid: string): Promise<{ pass?: string; stop?: string }> {
+  if (cid === 'new') {
+    const prep = await prepareHost(fetchVia($), relay, await loadAccount($), await $.clock.now())
+    await saveAccount($, prep.account)
+    return prep.stop ? { stop: prep.stop.replace('/loudroll-table-host again', 'the same command again') } : prep.pass ? { pass: prep.pass } : {}
+  }
+  const site = siteForRelay(relay), key = site ? (await loadAccount($)).hostKeys[site] : undefined
+  if (!site || !key) return {}
+  const p = await fetchHostPass(fetchVia($), site, key, cid)
+  return p.kind === 'pass' ? { pass: p.pass } : {}
+}
+/** The relay refused a table for want of a linked account: the one-time steps, or null when that is not the reason. `again` is what to type afterwards. */
+async function gmLinkAccount($: EngineInterface, relay: string, code: string, again: string): Promise<string | null> {
+  const a = await loadAccount($), site = siteForRelay(relay), now = await $.clock.now()
+  if (!site || !needsLink(code, relay, a)) return null
+  const pending = a.pending?.site === site && a.pending.expiresAt > now ? a.pending : await startLink(fetchVia($), site, now, await hostLabel($))
+  if (!pending) return null
+  await saveAccount($, { ...a, pending })
+  return linkText(pending).replace('/loudroll-table-host', again)
+}
+/** The engine as a person-run table needs it (./gm/live.ts, #658). */
+const gmIo = ($: EngineInterface): LiveIo => ({
+  fetch: fetchVia($),
+  sleep: ms => $.clock.sleep(ms),
+  save: async t => { await update($, gmTableRef, () => t); try { if (t) await $.store.set(GM_TABLE_KEY, JSON.parse(JSON.stringify(t))); else await $.store.delete(GM_TABLE_KEY) } catch { /* the table still runs from its screen */ } },
+  mine: () => read($, gmTableRef),
+  last: async () => { try { const s = (await $.store.get(GM_TABLE_KEY)) as GmTable | null; return s?.v === 1 ? s : null } catch { return null } },
+  // One completion on this session's own client, so on the host's own plan: no tools, no history, not this chat. Quick, because friends are waiting.
+  complete: async (system, prompt) => $.model.complete({ model: 'sonnet', system, prompt, effort: 'low', maxTokens: DRAFT_TOKENS, timeoutMs: DRAFT_TIMEOUT_MS }) as never,
+  toast: text => { try { $.ui.toast(text) } catch { /* the pane says it too */ } },
+  redraw: () => { try { $.ui.invalidate('ui.render') } catch { /* headless */ } },
+  mayOpen: async () => { try { return !((await $.env.get('LOUDROLL_NO_OPEN')) || (await $.env.get('SSH_CONNECTION')) || (await $.env.get('SSH_TTY')) || (await $.env.get('CI'))) } catch { return false } },
+  run: (argv, timeoutMs) => $.process.run(argv, { timeoutMs }),
+  copy: text => copyInvite($, text),
+  offerTool: async () => { try { await registerSpec($, DESK_TOOL_SPEC, false) } catch { /* the screen and /loudroll-table-gm still ask */ } },
+  openPane: () => openPane($),
+  pass: (relay, cid) => gmPass($, relay, cid),
+  linkAccount: (relay, code, again) => gmLinkAccount($, relay, code, again),
+  surface: lastSurface,
+  defaultRelay: DEFAULT_RELAY,
+})
+
 /** `/loudroll-start --campaign <name>` (and the build's "Start it now"): the first scene on the board, Claude as the Game Master. `world` is set only when it started. */
-async function startCampaign($: EngineInterface, world: TabletopWorld | null, ref: string, title = ''): Promise<CommandOut & { world?: TabletopWorld }> {
+async function startCampaign($: EngineInterface, world: TabletopWorld | null, ref: string, title = '', by: { who?: unknown; relay?: string } = {}): Promise<CommandOut & { world?: TabletopWorld }> {
   const refused = await hostedRefusal($, 'A built game')
   if (refused) return refused
   const opened = await readCampaign(await packIO($), ref.trim())
   if ('error' in opened) return { text: `${opened.error} Build one with /loudroll-build.` }
   const c = opened.campaign
+  // A person runs it (#658): their own screen, this session helps. No world here, no Game Master agent, no lockdown.
+  const who = whoRuns(c, by.who)
+  if (who !== 'claude') { await clearBuild($); return gmStart(gmIo($), title ? { ...c, title } : c, who, by.relay || (await mirrorRelayUrl($))) }
   const made = campaignWorld(c, title || c.title)
   if (!made.ok) return { text: `"${c.title}" cannot load its first scene: ${made.errors.slice(0, 3).join('; ')}. Reopen it with /loudroll-build ${c.id} and Claude can fix it.` }
   const w = made.world
@@ -2754,6 +2805,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
   }
   if (word === 'front') return frontDoor($, world)
   if (word === 'x') return xCard($, world)
+  if (word === 'gm') return gmCommand(gmIo($), rest.join(' '))
   if (word === 'keep') return keepCommand(await packIO($), rest, world)
   if (word === 'character') {
     const description = rest.join(' ').trim()
@@ -2769,9 +2821,12 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
   if (['gazette', 'residents', 'visit', 'consent', 'moveout', 'newday'].includes(word)) return tuckawayCommand($, word, rest, world)
   if (word === 'tuckaway-goodnight') return isIsland(world) ? tuckawayCommand($, 'goodnight', rest, world) : { text: 'Lights out is for Tuckaway. Start the island with /loudroll-start tuckaway.' }
   if (word === 'start' || word === 'bedtime') {
-    let parsed = parseStartArgs(rest, word === 'bedtime' ? 'bedtime' : 'adventure')
+    const gm = gmFlag(rest)
+    if (gm.error) return { text: gm.error }
+    let parsed = parseStartArgs(gm.rest, word === 'bedtime' ? 'bedtime' : 'adventure')
     if (parsed.error) return { text: parsed.error }
-    if (parsed.campaignRef) { const { world: _started, ...out } = await startCampaign($, world, parsed.campaignRef, parsed.title); void _started; return out }
+    if (parsed.campaignRef) { const { world: _started, ...out } = await startCampaign($, world, parsed.campaignRef, parsed.title, { who: gm.who }); void _started; return out }
+    if (gm.who && gm.who !== 'claude') return { text: 'You can be the Game Master of a game you built: /loudroll-build makes one, then /loudroll-start --campaign <name> --gm me starts it.' }
     if (parsed.packRef) {
       // A built-in pack id is the mode it defines; anything else is a pack file.
       const builtin = (Object.keys(MODE_PACKS) as (keyof typeof MODE_PACKS)[]).find(m => MODE_PACKS[m] === parsed.packRef)
@@ -3323,12 +3378,13 @@ export const register: Register = on => {
   // own agent with a message (the engine refuses to resume a type it does not offer; see resumingGm).
   on('agent.offer', { agent: DM_AGENT_TYPE }, () => ({ isOffered: resumingGm > 0 })).catch(() => ({ isOffered: false }))
 
-  on('session.end', async (_$, e, next) => { soundStop(); stopFrontTimer(); mirrorStopTimer(); listenGen++; return next(e) })
+  on('session.end', async (_$, e, next) => { gmDetach(); soundStop(); stopFrontTimer(); mirrorStopTimer(); listenGen++; return next(e) })
 
   on('session.start', async ($, e, next) => {
     const w = await getWorld($)
     if (w?.active) await registerTools($)
     await syncLean($)
+    await gmAttachAgain(gmIo($))
     try { await registerSpec($, PACK_TOOL_SPEC, true) } catch { /* /loudroll-build-pack registers it when it runs */ }
     // One /loudroll[-<name>] per command, so the slash menu lists them all (the table is ./commands.ts; /loudroll-build is #370's).
     for (const c of COMMANDS) await $.command.register({ name: c.name, description: c.description, ...(c.argumentHint ? { argumentHint: c.argumentHint } : {}), immediate: true })
@@ -3503,7 +3559,7 @@ export const register: Register = on => {
       return out
     }
     // "Start it now" from the build: Claude cannot run a slash command, so the tool starts (and hosts) the game itself.
-    const out = await startCampaign($, await getWorld($), String(input.id ?? ''))
+    const out = await startCampaign($, await getWorld($), String(input.id ?? ''), '', { who: input.gm, ...(typeof input.relay === 'string' && /^https?:\/\/\S+$/.test(input.relay.trim()) ? { relay: input.relay.trim() } : {}) })
     // Only a game that just started is hosted: a failed start must never open a table for whatever was loaded before.
     // The relay address is one URL token: never a flag (`--fallback` would make this session the hosted Game Master).
     const relay = typeof input.relay === 'string' && /^[^\s-]\S*$/.test(input.relay.trim()) ? input.relay.trim() : ''
@@ -3513,6 +3569,8 @@ export const register: Register = on => {
     await syncLean($)
     return { result: [out.text, ...(hosted ? [hosted.text] : []), ...(live ? [TELL_HOST_INVITE, ...(hosted!.context ?? [])] : out.context ?? [])].join('\n') }
   }))
+
+  on('tool.call', { tool: new RegExp(`^${DESK_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_desk', async () => ({ result: await gmAsk(gmIo($), String(stripReserved(e as unknown as Record<string, unknown>).ask ?? '')) })))
 
   on('tool.call', { tool: PACK_TOOL }, async ($, e) => guarded($, 'tool.call loudroll_pack', async () => servePack(await packIO($), stripReserved(e as Record<string, unknown>), await getWorld($))))
 
@@ -3664,6 +3722,10 @@ export const register: Register = on => {
         </Box>
       ) : null
       const stored = await getWorld($)
+      // #658: the person is running a table; their links, what Claude is doing and the drafts that wait for them.
+      const gm = gmPane()
+      const gmBox = gm ? <Box key="gm" flexDirection="column">{gm.map((l, i) => <Text key={`g${i}`} bold={l.tone === 'title'} color={l.tone === 'title' ? 'yellow' : l.tone === 'link' ? 'cyan' : l.tone === 'warn' ? 'red' : undefined} dimColor={l.tone === 'dim'} wrap="wrap">{l.text}</Text>)}</Box> : null
+      if (gmBox && !stored?.active) return gmBox
       const stalled = watchdog($)
       const terminal = !(e.surface === 'desktop' || e.surface === 'vscode' || e.surface === 'mobile')
       const viewLines = stored?.active ? mirrorLines() : []
