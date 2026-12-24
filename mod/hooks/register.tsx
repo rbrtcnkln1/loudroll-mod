@@ -66,6 +66,7 @@ import { buildHud, HUD_PROMPT, hudAlt, svgHud, termHud } from './vendor.js'
 import { consent, daysDue, mapResidentRefs, gazetteText, isIsland, islandBiome, lookSprite, moveOut, newIslandWorld, residentNamed, residentsText, startDay } from './vendor.js'
 import { ISLAND_TITLES, ISLAND_TOOL_DESCRIPTION, ISLAND_TOOL_SCHEMA, islandAction, islandGameBody, islandLines, islandStrip, TOOL_ISLAND, TUCKAWAY_HOST_ADDENDUM, TUCKAWAY_PROMPT } from './tuckaway'
 import { RelayError, hostFailureText, normalizeRelayUrl } from './host/client'
+import { PASS_REUSE_MS, computerLabel, fetchHostPass, linkText, needsLink, parseAccount, pollLink, prepareHost, siteForRelay, startLink, writePrivate, type Account } from './host/account'
 import { briefBlock, cleanBrief, displayName } from './host/escape'
 import { Host, syncPatch } from './host/host'
 import { Mirror, PUSH_MS as MIRROR_PUSH_MS, viewLink, type MirrorIntent } from './mirror/mirror'
@@ -209,6 +210,62 @@ async function packIO($: EngineInterface): Promise<PackIO> {
     exists: async path => Boolean(await $.fs.exists(path)),
   }
 }
+// ---------- hosting on loudroll.com: the linked account (#485 U7, host/account.ts) ----------
+// The host key lives in a file under ~/.claude (not in session state), so linking once lasts across sessions. It is a credential:
+// it is only ever sent to loudroll.com, never shown, never logged, and removed from /account.
+async function accountPath($: EngineInterface): Promise<string> { return `${(await packIO($)).home}/.claude/loudroll/account.json` }
+async function loadAccount($: EngineInterface): Promise<Account> {
+  try { const p = await accountPath($); return (await $.fs.exists(p)) ? parseAccount(String(await $.fs.read(p))) : parseAccount(null) } catch { return parseAccount(null) }
+}
+async function saveAccount($: EngineInterface, a: Account): Promise<void> {
+  try {
+    await writePrivate({ run: (argv, init) => $.process.run(argv, init as never), write: (p, t) => $.fs.write(p, t) }, await accountPath($), JSON.stringify(a)) // 0600: the file holds the host key
+  } catch { /* next host links again */ }
+}
+/** What the link page shows as the asking computer. */
+async function hostLabel($: EngineInterface): Promise<string> {
+  try { return computerLabel((await $.process.run(['hostname'])).stdout.trim()) } catch { return computerLabel(null) }
+}
+let lastLinkPoll = 0
+/**
+ * A table that opened before the paywall switch has no pass (nothing asked for one then). At its next sitting under enforce the relay
+ * refuses the host's own calls with `pass_required_for_sitting`; the create-time link never runs, so this starts it from the poll loop,
+ * tells the host once, and collects the key when the link is approved, so the host's heartbeat carries a pass and the table plays on.
+ */
+async function linkWhenRefused($: EngineInterface, h: Host, now: number): Promise<void> {
+  const site = siteForRelay(h.state.relay)
+  if (!site) return
+  const a = await loadAccount($)
+  if (a.hostKeys[site]) return
+  if (a.pending?.site === site && a.pending.expiresAt > now) {
+    if (now - lastLinkPoll < 5000) return
+    lastLinkPoll = now
+    const r = await pollLink(fetchVia($), a.pending)
+    if (typeof r === 'object') {
+      await saveAccount($, { ...a, hostKeys: { ...a.hostKeys, [site]: r.hostKey }, pending: null })
+      h.state.errors = 0; h.state.nextPollAt = 0
+      $.ui.toast('Loudroll: this computer is linked. The table carries on.')
+    }
+    return
+  }
+  if (!needsLink(h.state.lastError ?? '', h.state.relay, a)) return
+  const pending = await startLink(fetchVia($), site, now, await hostLabel($))
+  if (pending) { await saveAccount($, { ...a, pending }); $.ui.toast(linkText(pending)) }
+}
+/** Heartbeat passes for the live table: fetched at most every 4 minutes in the poll loop, handed to Host.pass synchronously. */
+let hostPassCache: { campaignId: string; pass: string; at: number; tried: number } | null = null
+async function refreshHostPass($: EngineInterface, h: Host, now: number): Promise<void> {
+  const site = siteForRelay(h.state.relay)
+  if (!site) return
+  const c = hostPassCache?.campaignId === h.state.campaignId ? hostPassCache : null
+  if (c && (now - c.at < PASS_REUSE_MS || now - c.tried < 60_000)) return
+  const key = (await loadAccount($)).hostKeys[site]
+  if (!key) return
+  const p = await fetchHostPass(fetchVia($), site, key, h.state.campaignId)
+  hostPassCache = p.kind === 'pass' ? { campaignId: h.state.campaignId, pass: p.pass, at: now, tried: now } : { campaignId: h.state.campaignId, pass: '', at: 0, tried: now }
+  h.pass = () => (hostPassCache?.campaignId === h.state.campaignId && hostPassCache.pass ? hostPassCache.pass : undefined)
+}
+
 /** Registers one of the mod's own tool specs; `deferred` keeps its schema behind ToolSearch until it is needed. */
 async function registerSpec($: EngineInterface, spec: { inputSchema: unknown }, deferred: boolean): Promise<void> {
   await $.tool.register({ ...spec, isDeferred: deferred, inputSchema: spec.inputSchema as never } as never)
@@ -386,6 +443,8 @@ async function hostTick($: EngineInterface): Promise<void> {
     const h = await getHost($)
     if (!h || h.state.ended) { stopPoll(); return }
     const now = await $.clock.now()
+    await refreshHostPass($, h, now).catch(() => undefined) // never holds up the table
+    await linkWhenRefused($, h, now).catch(() => undefined)
     const r = await hostOp(() => h.poll(now))
     if (r.joined.length) $.ui.toast(`Loudroll: ${r.joined.map(displayName).join(', ')} asked to join. /loudroll-table-admit <name> or /loudroll-table-kick <name>.`)
     if (r.safety) await wakeForSafety($, h.state.round?.id ?? 0, r.safety)
@@ -733,7 +792,7 @@ async function stopHosting($: EngineInterface): Promise<void> {
 // A solo game is mirrored to a relay table so the owner can watch it in a browser at full frame rate (the mod pane stays the
 // fallback), and the same page is the front door: the game library and "build your own" are on it, and a click there comes
 // back here as a typed intent. It is NOT host mode: no lockdown, no rounds, no agent, and `getHost`/`hostLive` never see it.
-// COST (the relay bills every request, WebSocket message, alarm and row; docs/runbooks/browser-view-cost.md): the mod pushes at
+// COST (the relay bills every request, WebSocket message, alarm and row): the mod pushes at
 // most one coalesced update per turn (never twice within 500 ms), asks for the page's clicks only while the front door is open
 // (a game's clicks ride the push replies), and drops the table when the game ends.
 
@@ -1847,7 +1906,7 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
     await setWorld($, w)
   }
   const now = await $.clock.now()
-  // `--fallback` forces the session's own Claude to be the GM (spike S2 / testing).
+  // `--fallback` forces the session's own Claude to be the GM (for testing).
   // An island defaults to it too: the host keeps playing in this chat, so one Game Master hears everyone (`--agent` opts out).
   const forceMain = /(^|\s)--fallback(?=\s|$)/.test(arg) || (isIsland(w) && !/(^|\s)--agent(?=\s|$)/.test(arg))
   const url = arg.replace(/(^|\s)--(fallback|agent)(?=\s|$)/g, ' ').trim()
@@ -1856,10 +1915,21 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
   if (mystery && forceMain) return { text: 'A murder mystery is hosted with the Game Master as a sandboxed agent only (this session knows the answer). Run /loudroll-table-host without --fallback.' }
   if (mystery && (await registerGm($, w.title, w)) === 'main') return { text: 'This Claude Code cannot start the sandboxed Game Master agent, and a hosted mystery needs it (this session knows the answer). Update Claude Code, or play the case solo.' }
   let h: Host
+  // loudroll.com asks every host for a seat pass (#485 U7): a linked account gets one; not linked yet, the relay decides (shadow lets
+  // it through), and a refusal starts the one-time link. Out of free games: a plain message with the prices instead of a table.
+  const relay = normalizeRelayUrl(url || DEFAULT_RELAY) ?? (url || DEFAULT_RELAY)
+  const prep = await prepareHost(fetchVia($), relay, await loadAccount($), now)
+  await saveAccount($, prep.account)
+  if (prep.stop) return { text: prep.stop }
   try {
     const settings = mystery ? { game: 'mystery' } : withCampaign(w, campaignTableSettings) // a built game's rating, lines and veils show on the join page
-    h = await Host.create(fetchVia($), url || DEFAULT_RELAY, { title: w.title, now, ...(settings ? { settings } : {}) })
+    h = await Host.create(fetchVia($), url || DEFAULT_RELAY, { title: w.title, now, ...(prep.pass ? { pass: prep.pass } : {}), ...(settings ? { settings } : {}) })
   } catch (e) {
+    if (e instanceof RelayError && needsLink(e.code, relay, prep.account)) {
+      const site = siteForRelay(relay)!
+      const pending = prep.account.pending?.site === site && prep.account.pending.expiresAt > now ? prep.account.pending : await startLink(fetchVia($), site, now, await hostLabel($))
+      if (pending) { await saveAccount($, { ...prep.account, pending }); return { text: linkText(pending) } }
+    }
     return { text: hostFailureText(e) }
   }
   // The detectives are the phones: the solo inspector leaves the board before it is shown to them.
@@ -2673,7 +2743,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
       if (word === 'unhost') {
         await stopHosting($)
         $.ui.invalidate('ui.render')
-        return { text: 'Stopped hosting. Tools are unlocked; the campaign stays saved (players see the table pause).' }
+        return { text: 'Stopped hosting. Tools are unlocked; the online table is kept 30 days after its last game (players see it pause).' }
       }
       if (word === 'retry') return { text: await retryWake($) }
       if (word === 'unpause') {

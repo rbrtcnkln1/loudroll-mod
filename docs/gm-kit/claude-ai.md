@@ -1,6 +1,6 @@
 # Game Master kit: Claude.ai
 
-**Status: in testing.** The connector and card are built; the hands-on tool-discipline runs (M0) and voice runs (V0) on Claude.ai are not finished. Claude Code is the setup that works today ([claude-code.md](claude-code.md)).
+**Status: coming soon.** The connector and card are built and in testing, and hosting from the Claude app is not switched on yet: your account page on loudroll.com says when it is. The hands-on runs that check Claude.ai calls the tools reliably, and the voice runs, are not finished. Claude Code is the setup that works today ([claude-code.md](claude-code.md)).
 
 Time: about 3 minutes. Works in the Claude web app and desktop app. Custom connectors are available on Free (one connector), Pro, Max, Team and Enterprise plans, labelled beta. Whether the mobile app can add one is unconfirmed; add it on the web, then use it on your phone.
 

@@ -2,9 +2,11 @@
 
 ![A pixel party of four heroes faces a goblin on a night street while a fireball flies](https://loudroll.com/links/stage.gif)
 
-**Game night with an AI Game Master.** You pick a game or describe your own. Claude runs the story, a little 16-bit world acts it out, and your friends join from one link on their phone. They need no install and no account.
+**Game night with an AI Game Master.** You pick a game or describe your own. Claude runs the story, a little 8-bit world acts it out, and your friends join from one link on their phone. They need nothing to install.
 
-This repo is the Loudroll plugin for [Claude Code](https://claude.com/product/claude-code). The website, the dice server and everything else live at [loudroll.com](https://loudroll.com). It is free while we are in beta.
+This repo is the Loudroll plugin for [Claude Code](https://claude.com/product/claude-code). The website, the dice server and everything else live at [loudroll.com](https://loudroll.com).
+
+Everyone gets 3 games free, host or player. After that, a Table Pass is $5 a month or $40 a year. Payments are not open yet, so nobody pays today; [loudroll.com/pricing](https://loudroll.com/pricing) has the details. Up to 4 friends can join a table today; your own hero does not take a seat. Once payments open, your free games and a Table Pass seat up to 8. Solo play in Claude Code does not use up free games.
 
 ## What you need
 
@@ -14,7 +16,7 @@ This repo is the Loudroll plugin for [Claude Code](https://claude.com/product/cl
 - The AI runs on **your own Claude plan**. Loudroll never asks for an AI key and never sees your login. A long game uses a fair slice of your plan's usage, like any long chat.
 - Sound effects and music play on a Mac. Everything else works on any system Claude Code runs on.
 
-Prefer the regular Claude app (claude.ai) to Claude Code? There is a connector for that, and it is newer and less proven than this plugin. Setup is at [loudroll.com/host](https://loudroll.com/host).
+Prefer the regular Claude app (claude.ai) to Claude Code? Hosting from the Claude app through a connector is coming soon: it is built and in testing, and not switched on yet. Today this plugin is how you host.
 
 ## Install (two steps)
 

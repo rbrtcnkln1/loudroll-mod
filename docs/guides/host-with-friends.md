@@ -4,7 +4,7 @@ You run the game on your computer. Your friends just open a link.
 
 ## What your friends need
 
-Only the invite link, on a phone or a laptop. No account, no install, no sign-in. They open the link, pick or describe a hero, and ask to join. You let them in.
+Only the invite link, on a phone or a laptop. Nothing to install. They open the link, pick or describe a hero, and ask to join. You let them in.
 
 ## What you need
 
@@ -28,11 +28,24 @@ While a table is live, only the game tools run, so a player's text cannot make C
 
 ## How many players
 
-Up to 4 seats on the free tier and 8 with a Table Pass. Payments are still on the waitlist.
+<!-- paywall:pre -->
+Up to 4 friends can join a table today; your own hero does not take a seat. Once payments open, your free games and a Table Pass seat up to 8.
+<!-- /paywall:pre -->
+<!-- paywall:live -->
+Up to 8 friends can join a table during your free games or with a Table Pass; your own hero does not take a seat.
+<!-- /paywall:live -->
 
-## Free games
+## Free games and the Table Pass
 
-A new host's first 3 games are free, no card needed. Right now the rule runs in shadow mode: it only records what it would have blocked. Nobody is blocked, whatever the count.
+Everyone gets 3 games free, host or player, no card needed. After that, a Table Pass is $5 a month or $40 a year.
+<!-- paywall:pre -->
+Payments are not open yet, so nobody pays today and nothing is blocked, however many games you play.
+<!-- /paywall:pre -->
+<!-- paywall:live -->
+Friends sign in with an email code on the invite page, about 30 seconds, and keep their own count. A game counts once someone has played about 30 minutes or 5 rounds with someone else at the table.
+<!-- /paywall:live -->
+
+An online table is kept for 30 days after its last game, for everyone, with or without a Table Pass. After that it is deleted.
 
 ## If a phone looks stuck
 
@@ -44,6 +57,6 @@ A new host's first 3 games are free, no card needed. Right now the rule runs in 
 
 ## Ending the game
 
-Run `/loudroll-end`. It saves the game, ends the session on the relay, and every phone shows the end screen. Use `/loudroll-table-unhost` instead if you want to keep playing alone; that stops hosting and keeps the game saved. Pick the game back up later with `/loudroll-resume`.
+Run `/loudroll-end`. It saves the game, ends the session on the relay, and every phone shows the end screen. Use `/loudroll-table-unhost` instead if you want to keep playing alone; that stops hosting and keeps the game saved on your computer. Pick the game back up later with `/loudroll-resume`.
 
 Type `/loudroll` in Claude Code any time to see what you can do next.

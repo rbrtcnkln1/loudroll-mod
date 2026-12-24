@@ -1,7 +1,7 @@
 // The usage meter (#6, U5): a rough, local estimate of what each player turn costs the host, shown in the HUD and
 // /loudroll-help. The mod never sees the API's token counts, so this counts what it does see (the player's message, each
 // tool call and its result, the answer) at about 4 characters a token, and one model call per tool round plus the answer.
-// It is a floor, not a bill: the replayed session context (cached, ~60K a call; docs/solutions/gm-token-cost-*) is not in
+// It is a floor, not a bill: the replayed session context (cached, ~60K a call) is not in
 // it. Pure and in memory: nothing is stored, nothing leaves the machine.
 
 /** Characters per token, the usual rule of thumb. */

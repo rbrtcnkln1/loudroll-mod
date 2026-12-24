@@ -172,7 +172,7 @@ export type TabletopMoveInput = {
 /** An action word: any short lowercase word. A known verb plays as itself; another resolves to the nearest preset with a note. */
 export type TabletopActionWord = TabletopAction | (string & {})
 
-/** Which kind of campaign: the classic adventure, the Lamplight bedtime story, the murder mystery, or Tuckaway, the cozy island of residents (GM6). */
+/** Which kind of campaign: the classic adventure, the Lamplight bedtime story, the murder mystery, or Tuckaway, the cozy island of residents. */
 export type TabletopMode = 'adventure' | 'bedtime' | 'mystery' | 'tuckaway'
 /** Spell colour hint for a cast. */
 export type TabletopElement = 'fire' | 'purple' | 'ice' | 'lightning' | 'holy'
@@ -318,7 +318,7 @@ export type TabletopWorld = {
   state?: Record<string, HudValue>
   /** Murder mystery: the sealed case (PRIVATE: never drawn, never in a tool result before the reveal) and the public board. */
   mystery?: TabletopMystery
-  /** A game pack loaded from a file with `/loudroll-start --pack` (GL2): its id, version, where it came from and its raw
+  /** A game pack loaded from a file with `/loudroll-start --pack`: its id, version, where it came from and its raw
    *  JSON, re-validated every time it is read. Absent for the built-in modes. Pack text is untrusted author data. */
   pack?: { id: string; version: string; path: string; json: string }
   /** A built campaign (packages/campaign, #370) this world runs with the AI Game Master: its id and validated JSON. */
@@ -327,7 +327,7 @@ export type TabletopWorld = {
   brief?: string
   /** Ordered log of applied patches (newest 500), each with its seq. Replaying them over newWorld(title) rebuilds the world. */
   patches: TabletopPatchRecord[]
-  /** Places the Game Master minted during play with a `define` patch (GL5 world growth). A cache of what the patch log says. */
+  /** Places the Game Master minted during play with a `define` patch (world growth). A cache of what the patch log says. */
   places?: Record<string, TabletopPlace>
   /** Characters the Game Master minted during play (`define.npcs`); placing one on the map is a normal entity patch. */
   cast?: Record<string, TabletopCastMember>
@@ -342,7 +342,7 @@ export type TabletopPlace = { id: string; biome: TabletopBiome; name: string; fr
 /** A character minted during play: a built-in body (and, with a game pack, the pack look it wears), a name and a one-line brief. */
 export type TabletopCastMember = { id: string; name: string; sprite: TabletopCharSprite; look?: string; brief?: string }
 
-/** World growth (GL5): new places and characters, built only from parts the game already has. */
+/** World growth: new places and characters, built only from parts the game already has. */
 export type TabletopDefine = {
   /** `from`: the pack scene it re-skins; `palette`: a pack seed palette (drawn when pack scenes are drawn; kept when promoted). */
   places?: { id: string; name: string; biome: TabletopBiome; from?: string; palette?: string; light?: TabletopLight; props?: TabletopPropPlacement[] }[]
@@ -428,7 +428,7 @@ export type TabletopPatch = {
 }
 
 // ---------- character HUD ----------
-// Contract: GL3 (loudroll#130). A game DECLARES up to 6 typed slots once at setup; every slot READS a `source` path
+// Contract: a game DECLARES up to 6 typed slots once at setup; every slot READS a `source` path
 // over world state. The GM never writes HUD content: it changes world state (entities, rolls, `state`) and the band follows.
 
 export type HudKind = 'bar' | 'pips' | 'meter' | 'counter' | 'tag' | 'text' | 'inventory' | 'hotbar' | 'clues' | 'face' | 'roll' | 'dayclock'
@@ -564,7 +564,7 @@ export type MysteryBoard = {
 
 export type TabletopMystery = { case: MysteryCase | null; board: MysteryBoard }
 
-// ---------- Tuckaway (the island of residents, GM6) ----------
+// ---------- Tuckaway (the island of residents) ----------
 // Rules: ./island.ts. Only the dice and player actions move relationship scores; the GM explains why.
 
 /** invented: a made-up resident. self: the player made a resident of themselves. consented: based on someone who said yes. */

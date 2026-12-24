@@ -83,6 +83,8 @@ export class Host {
   readonly client: RelayClient
   /** Supplies a fresh tier token for each heartbeat (tokens live 15 minutes), so a paid table doesn't lapse mid-session. Unset = free-tier host. */
   tierToken?: () => string | undefined
+  /** Supplies a fresh host seat pass for each heartbeat on the hosted relay (#485 U7, KTD4): a reopened table needs one per sitting. Unset or undefined = none (a live table is never paused for it). */
+  pass?: () => string | undefined
   constructor(readonly fetch: Fetch, public state: HostState) {
     // saves from before roll sharing, ready lights and the seat lease lack these fields
     state.holder ||= newHolder()
@@ -95,12 +97,12 @@ export class Host {
   }
 
   /** Creates a campaign on the relay. Throws RelayError or a plain Error on a bad URL. */
-  static async create(fetch: Fetch, relayUrl: string, opts: { title: string; hostName?: string; seatCap?: number; now: number; /** a fresh `lrt1.` token from the web app's /api/entitlement; opens the table at its paid size */ tierToken?: string; /** public table settings, e.g. `{ game: 'mystery' }` for the join page */ settings?: Record<string, unknown> }): Promise<Host> {
+  static async create(fetch: Fetch, relayUrl: string, opts: { title: string; hostName?: string; seatCap?: number; now: number; /** a fresh `lrt1.` token from the web app's /api/entitlement; opens the table at its paid size */ tierToken?: string; /** a host seat pass from loudroll.com for a new table (host/account.ts); the hosted relay asks for one */ pass?: string; /** public table settings, e.g. `{ game: 'mystery' }` for the join page */ settings?: Record<string, unknown> }): Promise<Host> {
     const relay = normalizeRelayUrl(relayUrl)
     if (!relay) throw new Error('relay URL must be https://..., or http:// for localhost')
     const made = await new RelayClient(fetch, relay).create({ title: opts.title.slice(0, 80).trim() || 'Untitled Campaign', hostName: opts.hostName ?? 'Host', requireApproval: true,
       // Rolls go through the relay's own dice (Host.rollOnRelay), so the relay can insist that an outcome cites one.
-      ...(opts.seatCap ? { seatCap: opts.seatCap } : {}), ...(opts.tierToken ? { tierToken: opts.tierToken } : {}), ...(opts.settings ? { settings: opts.settings } : {}) })
+      ...(opts.seatCap ? { seatCap: opts.seatCap } : {}), ...(opts.tierToken ? { tierToken: opts.tierToken } : {}), ...(opts.pass ? { pass: opts.pass } : {}), ...(opts.settings ? { settings: opts.settings } : {}) })
     const state: HostState = {
       v: 1, relay, campaignId: made.campaignId, hostToken: made.hostToken, inviteUrl: made.inviteUrl, inviteExpires: made.inviteExpires,
       title: opts.title, tier: made.tier, maxSeats: made.maxSeats, seats: [], round: null, lastActionId: 0, buffered: [], outbox: [],
@@ -177,7 +179,7 @@ export class Host {
       s.seats = (await this.client.seats()).seats
       out.joined = this.pending.filter(p => !before.has(p.seat)).map(p => p.name)
       out.newActions = await this.drainActions(out)
-      if (now - s.lastHeartbeat >= HEARTBEAT_MS) { await this.client.heartbeat(s.holder, this.tierToken?.()); s.lastHeartbeat = now }
+      if (now - s.lastHeartbeat >= HEARTBEAT_MS) { await this.client.heartbeat(s.holder, this.tierToken?.(), this.pass?.()); s.lastHeartbeat = now }
       await this.flush()
       s.errors = 0
       s.lastError = null

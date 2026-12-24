@@ -1,5 +1,5 @@
 // The /loudroll command family (#371, reshaped in 0.8.0). Typing "/loudroll" in the slash menu lists every command, each
-// with its own one-line description. `/loudroll` alone is the front door. Naming rule (docs/solutions): every name is
+// with its own one-line description. `/loudroll` alone is the front door. Naming rule: every name is
 // `loudroll` or `loudroll-<word>`; a command that only makes sense inside one game or mode carries that game as its
 // prefix (`loudroll-mystery-accuse`, `loudroll-tuckaway-visit`, `loudroll-lamplight-goodnight`, `loudroll-table-host`
 // for playing with friends); everyday verbs stay short (`loudroll-start`, `-resume`, `-end`, `-build`). There are no

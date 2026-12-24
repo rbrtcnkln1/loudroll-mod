@@ -3,7 +3,7 @@
 // Only these are ever run: `claude --version`, `claude plugin marketplace update loudroll`, `claude plugin update loudroll@loudroll`
 // and `claude plugin list --json` (read-only, to learn the version that landed). The raw-GitHub manifest is an optional
 // fast path: when it proves the player is current, nothing is run. Offline, a copy read from a local folder, or a missing/old
-// `claude`: it prints the manual steps. Modelled on Office Space's /office-space-update.
+// `claude`: it prints the manual steps.
 // Pure on purpose (no `$`): register.tsx wires the I/O in as an UpdateIo, which keeps every branch testable.
 
 export const LATEST_URL = 'https://raw.githubusercontent.com/rbrtcnkln1/loudroll-mod/main/mod/.claude-plugin/plugin.json'

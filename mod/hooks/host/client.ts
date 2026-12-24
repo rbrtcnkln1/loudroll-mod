@@ -1,4 +1,4 @@
-// A small, pure client for the Loudroll relay (relay/README.md). It takes the
+// A small, pure client for the Loudroll relay. It takes the
 // fetch to use, so the mod passes $.http.fetch and the integration script
 // passes Node's fetch. The host token is held here and only ever sent in the
 // Authorization header; it is never put in a URL.
@@ -80,7 +80,8 @@ export class RelayClient {
     return `/c/${this.campaignId}${path}`
   }
 
-  async create(input: { title?: string; hostName?: string; seatCap?: number; requireApproval?: boolean; settings?: Record<string, unknown>; tierToken?: string }): Promise<Created> {
+  /** `pass`: a host seat pass from loudroll.com (account.ts), which the hosted relay asks for (#485 U7). Sent in the body, never a URL. */
+  async create(input: { title?: string; hostName?: string; seatCap?: number; requireApproval?: boolean; settings?: Record<string, unknown>; tierToken?: string; pass?: string }): Promise<Created> {
     return this.req<Created>('POST', '/campaigns', { ...input, proto: 1 })
   }
   /** A solo mirror table (the browser view): one read-only viewer seat, no invite. The `x-loudroll-mirror` header must agree with `mirror: true`. */
@@ -95,8 +96,8 @@ export class RelayClient {
     return this.req('POST', this.c('/round'), { action, ...(timerSeconds ? { timerSeconds } : {}), ...(autoResolve ? { autoResolve: true } : {}) })
   }
   /** `holder` renews this client's Game Master seat lease along with the host heartbeat. */
-  heartbeat(holder?: string, tierToken?: string): Promise<{ ok: true; resumed?: boolean; tier?: string; maxSeats?: number; tierUntil?: number | null; lease?: { mine: boolean; expires: number; active: boolean } }> {
-    return this.req('POST', this.c('/heartbeat'), { ...(holder ? { holder } : {}), ...(tierToken ? { tierToken } : {}) })
+  heartbeat(holder?: string, tierToken?: string, pass?: string): Promise<{ ok: true; resumed?: boolean; tier?: string; maxSeats?: number; tierUntil?: number | null; lease?: { mine: boolean; expires: number; active: boolean } }> {
+    return this.req('POST', this.c('/heartbeat'), { ...(holder ? { holder } : {}), ...(tierToken ? { tierToken } : {}), ...(pass ? { pass } : {}) })
   }
   /** Claims the Game Master seat. `takeover` is the host's explicit hand-over from another client. */
   claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number }> {

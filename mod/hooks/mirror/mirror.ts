@@ -16,7 +16,7 @@ import type { TabletopRoll, TabletopWorld } from '../../types'
 export const PUSH_MS = 500
 /**
  * While a browser is watching, what the game does is held and sent as ONE push when the Game Master's turn ends (`turnEnd`), or
- * after this long if the turn runs on: one billed request per turn instead of one per tool call (loudroll#529, docs/runbooks/browser-view-cost.md).
+ * after this long if the turn runs on: one billed request per turn instead of one per tool call.
  */
 export const HOLD_MS = 8_000
 /** With no browser watching, the game is sent no more often than this: the relay only keeps the present for whoever opens the link next. */

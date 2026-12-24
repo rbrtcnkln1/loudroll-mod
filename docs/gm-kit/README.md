@@ -5,11 +5,11 @@ Everything a host needs to run a Loudroll table with their own AI assistant. Web
 | Assistant | Status | Guide |
 |---|---|---|
 | Claude Code (with the Loudroll mod) | **Works today** | [claude-code.md](claude-code.md) |
-| Claude.ai (web, desktop, mobile voice) | In testing | [claude-ai.md](claude-ai.md) |
+| Claude.ai (web, desktop, mobile voice) | Coming soon: built and in testing, not switched on yet | [claude-ai.md](claude-ai.md) |
 | ChatGPT | In testing; custom connectors are only confirmed on some plans | [chatgpt.md](chatgpt.md) |
 | Grok | In testing; API only for now | [grok.md](grok.md) |
 
-"In testing" means the connector and the Game Master card are built, but we have not yet finished the hands-on runs (see `docs/spikes/M0-runbook.md`) that prove each assistant calls the tools reliably. Menu names in the chat apps move around; where we have not seen a screen ourselves, the guide says so.
+"In testing" means the connector and the Game Master card are built, but we have not yet finished the hands-on runs that prove each assistant calls the tools reliably. Menu names in the chat apps move around; where we have not seen a screen ourselves, the guide says so.
 
 ## The 3-minute checklist (every assistant)
 
@@ -27,10 +27,10 @@ The server is the real safety net: the Game Master can only call our narrow tool
 
 ## Game Master cards
 
-The cards live in [`cards/`](cards/) and are copied into each guide by `scripts/gm-kit.mjs` (run `node scripts/gm-kit.mjs` after editing a card; a test fails if the guides drift). Re-run the M0 ten-turn script whenever a card changes.
+The cards live in [`cards/`](cards/). Each guide carries a copy of the card it needs, so you can paste it straight from the guide.
 
 - [`cards/adventure.txt`](cards/adventure.txt)
 - [`cards/lamplight.txt`](cards/lamplight.txt)
 - [`cards/mystery.txt`](cards/mystery.txt) (experimental in chat apps: the secret case lives in the assistant's own context)
 
-Wording: always "Game Master" or "GM", never the retired third-party term.
+Wording: always "Game Master" or "GM", never a third-party game's name for it.

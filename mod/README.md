@@ -1,287 +1,132 @@
-# Loudroll (Claude Code mod; commands are `/loudroll-*`)
+# Loudroll for Claude Code
 
-Claude is your Game Master; an 8-bit pixel pane shows the scene, the party moves, fights and talks as the story unfolds. Solo play, zero infrastructure.
+Game night with an AI Game Master. Claude runs the story, a little 8-bit pixel world acts it out above your prompt, and your friends can join from a link on their phone. Solo play needs nothing but Claude Code.
 
 ## Install
-In a terminal Claude Code session:
+
+In a Claude Code session:
+
 ```
 /plugin install loudroll --marketplace rbrtcnkln1/loudroll-mod
 /reload-plugins
 /loudroll
 ```
-`/loudroll` is the front door: the pane shows a start screen with the games and what to type next (the first time ever it plays a short pixel intro). Start a game with `/loudroll-start adventure`; to host for friends, run `/loudroll-table-host` after it.
 
-### Upgrading from 0.6.0 or older (the plugin was named `tabletop`)
-Version 0.6.1 renamed the plugin id to `loudroll`, so the word "Tabletop" no longer shows in the chat. A copy installed as `tabletop@loudroll` cannot update in place; reinstall once in a terminal, then run `/reload-plugins` in Claude Code:
+`/loudroll` is the front door. It shows a start screen with the games and what to type next. The very first time, a short pixel intro plays.
+
+You need **Claude Code 2.1.293 or newer**. Check with `claude --version` and update with `claude update` (Homebrew: `brew upgrade claude-code`).
+
+## Start a game
+
 ```
-claude plugin uninstall tabletop@loudroll
-claude plugin marketplace update loudroll
-claude plugin install loudroll@loudroll
+/loudroll-start adventure
 ```
-Saved games are kept: custom games live in `~/.loudroll/packs`, outside the plugin. The observer log moved from `~/.claude/tabletop-observer/` to `~/.claude/loudroll-observer/` (a fresh log; the old one can be deleted).
 
-## Requirements and troubleshooting
-Loudroll is a Claude Code mod and needs **Claude Code 2.1.293 or newer** (the version it is tested on). Check with `claude --version`; update with `claude update` (Homebrew: `brew upgrade claude-code`).
+Or give it a title: `/loudroll-start adventure The Cheese Heist`. The Game Master offers a hero, or you describe your own. Then just say what your hero does. The Game Master tells the story in short turns and ends with "What do you do?".
 
-If `/loudroll-help` answers `Unknown command: /loudroll-help` after you installed the plugin, the plugin did not load. Nothing is shown in the chat. Run `/plugin`, open the **Errors** tab and read the message under `loudroll`, then update Claude Code (`claude update`) and start a fresh session. An older build can fail to read the mod's `hooks.json` (for example `expected record, received undefined`); the file now carries the field older builds want, but mods themselves only run on the version above or newer.
+For anything risky it rolls a die for real. You see the die tumble in the corner of the pane and the Game Master tells the story around the result. A gold CRITICAL! is a 20 and a red FUMBLE! is a 1.
 
-## How to play
-1. `/loudroll-start adventure` (or `/loudroll-start adventure The Cheese Heist`). With no title a fun one is picked. The pane opens and the Game Master offers a character pick: Bramble the dwarf fighter, Wren the mage, Pip the rogue, Brother Oswin the cleric, or describe your own.
-2. Just talk: say what your character does. The Game Master narrates in short turns and ends with "What do you do?".
-3. For anything risky the Game Master calls the dice tool; a small die in its real shape (d4 pyramid, d6 cube, d8, d10 and d12 and d20 as 8-bit pixel dice, from `packages/render/src/dice.ts`, the same drawing the web dice tray uses) tumbles in the top-right corner for ~0.8 s, wobbles and settles (gold CRITICAL! on a 20, red FUMBLE! on a 1; the board stays visible) and the Game Master narrates around the real result. The HUD keeps a "Last roll" line.
-   The terminal also prints Claude Code's own `loudroll_roll` / `loudroll_world` tool lines above each narration; `$.tool.register` takes only a name, description, input schema and deferral flag, so the mod cannot hide or restyle those (tracked in #312). Instead the Game Master is told to send ONE world patch per turn and one roll per beat, and the world tool answers with just what changed. Long results show as a collapsed `+N lines (ctrl+o to expand)`. The Game Master writes a plain "Roll: d20+3 = 21" line in the story so you never need to read them. Bonuses are steady per kind of action (class specialty +3, ordinary attack +2, plain try +1, unskilled 0), and advantage (two dice, the higher counts) is explained the first time it appears.
-4. `/loudroll-end` pauses (saved); `/loudroll-resume` continues.
-
-## Living places (#435)
-
-The board draws the place the story describes, not a fixed backdrop. The scene patch takes `weather` (rain, storm, snow, fog, wind, embers, clear), `time` (dawn, day, dusk, night), `season` (spring, summer, autumn, winter), `light` (bright, dim, candle, neon, glow) and up to 20 `props` (named things: stalls, lanterns, a lighthouse, a snowman, a fallen shelf...), on top of the biomes (now also `field`, `ice`, `harbor`, `deck`, `desert`, `hall`). Weather, time and season carry over to the next scene; light and props belong to the place. A scene patch with no biome only changes the look (a storm rolls in; nobody leaves). An item, an NPC or a monster may be drawn as a prop. Words in the scene name fill in what the Game Master leaves out ("Frostwick Square in the snow" snows). With reduced motion the weather holds still and lightning never flashes. Measure how much of the narration reaches the board with `node scripts/scene-coverage.mjs` (a headless Claude on your own plan plays the Game Master for narrated beats from the playtests; `--offline` re-scores the saved replies).
-
-## Host a game with friends
-Host mode puts this campaign on a Loudroll relay so friends can play from a link in their browser. Your Claude Code is the only Game Master; nobody else needs Claude.
-
-1. Nothing to set up: `/loudroll-table-host` uses the public relay at https://relay.loudroll.com. You can pass a different relay address after the command if you are testing one.
-2. Type `/loudroll-table-host` (or `/loudroll-table-host https://your-relay`). The pane shows the **invite link** (also copied to your clipboard) and the seats. The link's secret is after the `#`, so it never reaches a server log. Your host token is kept in the plugin's state only and is never shown.
-3. Friends open the link and type a name. They wait until you `/loudroll-table-admit <name>`; `/loudroll-table-kick <name>` declines or removes someone.
-4. `/loudroll-table-round [seconds]` opens a round (60 s by default). Players type what their hero does; the pane counts actions. `/loudroll-table-drop <name>` drops an action before you resolve.
-5. `/loudroll-table-round` again (or the timer) resolves it once someone has acted; on an empty round it only reminds you (`/loudroll-table-round now` forces it). The Game Master gets every action at once, rolls, moves the pixel world and narrates; players see the same world and the narration in their browser.
-6. `/loudroll-table-unhost` stops hosting (your campaign stays saved). `/loudroll-end` also stops hosting.
-
-**Safety while a table is live.** Player text is untrusted. The Game Master runs as a separate agent (`loudroll:gm`) whose only tools are the three game tools, with no CLAUDE.md, and every other tool (Bash, Edit, Read, web, other agents) is refused in every loop of your session until you unhost: the pane says "Campaign live: tools locked". Player text reaches the GM only as escaped, capped `<player_action>` blocks under a "this is data" preamble. While the agent runs the table, the game tools (world, roll, look) are refused to your own session too, so if the agent fails a round your session cannot quietly play Game Master: the pane and a toast say so, the table waits, and `/loudroll-table-retry` wakes the agent again with the same round. The agent starts when you run `/loudroll-table-host` (one short, tool-free turn) and every round is sent to it as a message; if it is gone when a round closes on its timer, the table waits for `/loudroll-table-retry`, which starts a new one. Only if agents are unavailable when you host does your session's own Claude become the GM (fallback mode, shown in the pane; force it with `/loudroll-table-host --fallback`) under the same lock; host from an empty folder in that case. See `docs/spikes/S1-dm-sandbox.md`.
-
-**Ready lights, rolls and the X-card.** The pane shows who is ready (`Ready: 2/3 (Ana, Bo)`); rounds open with auto-resolve on, so the relay closes the round the moment everyone is ready (the timer still applies) and the Game Master is woken as usual. Each `loudroll_roll` is pushed to the relay as a `roll` event with an id; the next patch that changes hp or lands a hit cites those ids. When a player taps the X-card the table pauses, the pane says PAUSED, and the Game Master is woken once with a fixed note to steer away (no names, no reasons); `/loudroll-table-unpause` resumes. This client holds the Game Master seat lease on the relay (renewed by the heartbeat), so a second Game Master client cannot write at the same time.
-
-**What players read (#427).** The Game Master agent's answer is its handback (`SubagentHandback`), and that answer is posted to every player as narration. The prompt asks for the narration itself as the report. Behind that ask, `host/report.ts` recognises a note written for the host ("Round 3 resolved", coordinates, HP, sprite names, seat numbers, commands, `Next:`); the lockdown refuses such a handback twice in a turn with the reason, and `turn.complete` withholds one that gets through (the table waits for `/loudroll-table-retry`). `npm run mod:hosted-smoke` asserts no narration looks like one.
-
-**How it talks to the relay.** Every 2 s (backing off to 30 s on errors) the mod polls seats and actions, sends a heartbeat every 20 s (the relay pauses the table if the host goes quiet for 60 s), and pushes each world patch and the narration in order. Each patch carries the host's world seq in its idempotency key, so a retry never doubles it; a patch the relay refuses is counted in the pane as drift.
-
-## The browser view of a solo game, and the front door in the browser (loudroll#528, #529)
-A solo game is mirrored to the relay so a browser tab can draw it at full frame rate, and the same page is the **front door**: the game library and "build your own" are on it, and a click there comes back to the mod. The pane stays as the fallback and for the terminal. The mod makes a **mirror table** (`hooks/mirror/mirror.ts`, wired in `register.tsx` under "the browser view"): one read-only viewer seat, no invite, no rounds, no lockdown, no Game Master agent, never counted as a played game. It is **not host mode**, so `getHost` and the tool lockdown never see it. Claude stays the Game Master in the chat and nothing about a turn changes.
-- **The link:** `https://loudroll.com/play/<id>#watch=<token>`. The viewer's secret is in the fragment only: never in a path, query, request, log line or the pane's request traffic (`hooks/mirror/mirror.test.ts`, `hooks/mirror.wiring.test.tsx`, the relay tests and `web/e2e/watch.spec.ts` + `front.spec.ts` fail if it appears in any request). A relay other than the default adds `?relay=<url>` before the `#` (not a secret).
-- **Opening it:** `/loudroll` and `/loudroll-start` (the picker) make the table and put the **library** on it (the same home model the pane draws: `home.ts` `frontOf`), print the link, and on the desktop app ask the Game Master, once per table, to open it in the built-in browser pane (never waiting on it, never retrying; a terminal just gets the link). A game start reuses the table. `/loudroll-watch` prints, copies and re-opens it; `/loudroll-watch off` deletes the table and sends nothing; `on` turns it back on. A start waits at most 2.5 s for the link.
-- **Page to mod (intents):** a click on a game, "pick your saved game back up" or "build your own" is a typed intent (`@loudroll/protocol` `parseViewerIntent`: `start <game id>`, `build <pitch>`, `resume`) that the relay validates and rate-limits (2 a second per seat, burst 5) and queues for the mod. The mod asks for them with one held request at a time (`GET /c/<id>/intents?wait=20`) **only while the front door is open and no game runs**, and stops after 10 minutes without a click or a command (in a game they ride the push replies). It validates again (only a known game id starts anything; a pitch is plain text for `/loudroll-build`), runs the command itself (instant: the world is made, the pane opens) and turns what the Game Master has to do next into a deferred `$.prompt.submit` that carries the command's context (the engine refuses a submit from inside a `command.run` hook). A click while a game runs does nothing.
-- **Mod to page:** the library and the game being built (`front`, a `game` event, also on the relay's snapshot), every world patch, the mod's dice and the Game Master's answers as captions.
-- **Cost** (`docs/runbooks/browser-view-cost.md`, the table is in PR #532): while a browser watches, what a turn did goes out as **one** push when the turn ends (or after 8 s if it runs on), never twice within 500 ms; with none watching, at most once every 20 s; no keepalive and no poll (`viewers` and `resync` ride the push reply); the relay writes **no row per push** (live state in memory, one snapshot row a minute); a relay at its budget (503) ends the browser view silently and the pane carries the game; the table is deleted when the game ends (`/loudroll-end`), and expires after 30 idle minutes otherwise. `hooks/mirror.wiring.test.tsx` and `relay/test/mirror-cost.test.ts` pin all of it.
-- **Light pane:** while the relay reports a browser connected (read from the last push reply), the pane drops to the hero details, tips and the link, and redraws about once a second instead of 20 times a second. Close the tab and the full pane returns.
-- **Offline:** if the relay cannot be reached the game starts silently with the pane only; the next try is 5 minutes later. A table the relay closes (30 min idle) is replaced at the next game start.
-- **Limits:** mirror creates have their own daily bucket (`MAX_MIRROR_CAMPAIGNS_PER_HOST_DAY`, default 30) and are kept out of the day's table count; a mirror table accepts at most 120 posts a minute.
-
-## Commands
-Type `/loudroll` for the start screen, or `/loudroll-` to list every command in the slash menu, each with its own description (`/loudroll-help` prints the list; the full catalog, the naming rule and the 0.8.0 before/after table are in [`docs/commands.md`](../docs/commands.md)). Game commands carry their game as a prefix and playing with friends is `table`. There is no `/tabletop` command and no alias for any old name (0.8.0 deleted them). The list is `hooks/commands.ts`.
-
-| Command | Does |
+| Game | Start it with |
 |---|---|
-| `/loudroll` | the front door: the start screen in the pane (first run: a short pixel intro) and the next steps in the chat |
-| `/loudroll-pane [show\|hide]` | show or hide the pane; `hide` holds for the session |
-| `/loudroll-x` | the X-card: pause the scene right now, no questions (at a table it pauses everyone until `/loudroll-table-unpause`) |
-| `/loudroll-start <game> [title]` | start a game: `adventure`, `lamplight`, `mystery`, `tuckaway`, `cozy-village`, `haunted-house`; no game shows the picker |
-| `/loudroll-start --campaign <name> [title]` | play a game you built: Claude is the Game Master; `/loudroll-table-host` then invites friends |
-| `/loudroll-start --pack <id\|/path/pack.json> [title]` | play a game pack: a built-in id (`core-quest`, `lamplight-bedtime`, `hollowmere-mystery`, `cozy-village`, `haunted-house`; the last two are solo shelf games, a bare id like `/loudroll-start haunted-house` works too) or a pack file (story engine, solo, built-in sprites only for now; format guide `docs/packs/FORMAT.md`). A file's text reaches the Game Master fenced as author data. |
-| `/loudroll-resume` | pick the saved campaign back up |
-| `/loudroll-end` | pause it (saved) and show the Loudroll home screen (#510) |
-| `/loudroll-watch [off\|on]` | print, copy and re-open the browser-view link of your solo game; `off` stops sending the game to a relay |
-| `/loudroll-character [description]` | describe your hero in your own words; Claude draws them |
-| `/loudroll-build [your story \| a saved game]` | build your own game with Claude (see below); a saved game's name reopens it to change it |
-| `/loudroll-build-pack [pitch]` | make a game pack from a few questions; Claude writes, checks and bot-playtests it |
-| `/loudroll-build-keep [ids\|all]` | save places and characters the Game Master invented into your game |
-| `/loudroll-start lamplight [title]` | **Lamplight**: a gentle bedtime story (`--sleep N` sets the turn count, default 12). |
-| `/loudroll-lamplight-goodnight` | Lamplight: the Game Master narrates a closing and the pane fades to night |
-| `/loudroll-start mystery [title]` | **Murder mystery**: the GM seals a fresh case and you investigate. `--case hollowmere` or `--case kettle` plays a hand-written case; `--difficulty cozy` (3 accusations) or `classic` (1, default) |
-| `/loudroll-mystery-accuse <who> [with <weapon>] [because <motive>]` | name the killer (or just say it in the chat) |
-| `/loudroll-mystery-suspect <who> high\|low\|clear` | mark suspicion on the pane's suspects bar |
-| `/loudroll-mystery-notes` | your notebook: suspects, clues found, accusations left |
-| `/loudroll-start tuckaway [island]` | **Tuckaway**: a cozy island of residents (see below); then `/loudroll-tuckaway-gazette`, `-residents`, `-visit <name>`, `-consent <name>`, `-moveout <name>`, `-newday`, `-goodnight` |
-| `/loudroll-table-host [relayUrl] [--fallback]` | host on a relay (default the public `https://relay.loudroll.com`) |
-| `/loudroll-table-admit <name>` / `/loudroll-table-kick <name>` | seat or remove a player (name, unique prefix, or seat number) |
-| `/loudroll-table-round [seconds]` | open a round, or resolve the open one (`now` resolves an empty one) |
-| `/loudroll-table-unpause` | resume a hosted table after a player tapped the X-card |
-| `/loudroll-table-drop <name>` | drop a buffered action before resolving |
-| `/loudroll-table-retry` | wake the Game Master agent again if it failed on a round |
-| `/loudroll-table-invite` | copy the invite link again |
-| `/loudroll-table-unhost` | stop hosting, unlock tools |
-| `/loudroll-hud [on\|off]` / `/loudroll-lean [on\|off]` | show or hide the hero band; the low-cost game session |
-| `/loudroll-perf [turns\|clear]` | where the last turns spent their time: tool calls, refusals, slow steps, median (#560); instant, times only |
-| `/loudroll-music [on\|off]` | the tune only; effects stay (#511) |
-| `/loudroll-sound [on\|off\|volume N\|test\|ambience on\|off]` | game sound: on at low volume by default, only while a game runs (#402); ambience beds under the music (#37) |
-| `/loudroll-feedback [text]` | send a bug report or idea to the team; Claude shows exactly what will be sent first (see **Feedback** below) |
-| `/loudroll-update` | update to the newest version (works from any install source) (see **Updating** below) |
-| `/loudroll-help` | list every command with what it does |
+| Adventure: heroes, goblins, loot | `/loudroll-start adventure` |
+| Lamplight: a gentle bedtime story, no fights, no dice | `/loudroll-start lamplight` (`--sleep N` sets the length) |
+| Murder mystery: secret clues, one culprit | `/loudroll-start mystery` (`--case hollowmere` or `--case kettle`, `--difficulty cozy` or `classic`) |
+| Tuckaway: a cozy island of quirky neighbours | `/loudroll-start tuckaway` |
+| Cozy village, haunted house: short solo games | `/loudroll-start cozy-village`, `/loudroll-start haunted-house` |
+| Your own, with Claude's help | `/loudroll-build` |
 
-Playtesters: `/loudroll-dev-observe [clear|off|on]` (the playtest observer) and `/loudroll-perf [turns|clear]` (the per-turn timeline, `hooks/perf.ts`). Bedtime: `/loudroll-lamplight-turns N` sets the sleep timer by hand.
+`/loudroll-end` saves the game and takes you back to the start screen. `/loudroll-resume` picks it up again. Each game keeps its own save, up to 10.
 
-## Updating
-New versions reach you when the `version` in `mod/.claude-plugin/plugin.json` is bumped on `main`; a change without a bump is not delivered to installed copies. Update now, then run `/reload-plugins`:
-- `/loudroll-update` inside Claude Code. It has the `claude` CLI refresh the marketplace and update the plugin with your own git credentials (so it works from whichever repo you installed from), then reports `updated X -> Y` (run `/reload-plugins`) or `already current`. It runs only `claude --version` (and an `ls` of the versions folder), `claude plugin marketplace update loudroll`, `claude plugin update loudroll@loudroll` and `claude plugin list --json`, and tells you the manual steps if no new-enough `claude` is found or the update fails. It tries `claude` on PATH, then the engine this session runs (`CLAUDE_CODE_EXECPATH`), then the newest under `~/.local/share/claude/versions`, so a stale terminal install does not block the desktop app (#414). In the desktop app's Code tab (no `/plugin` there) the manual steps are a prompt to paste into the chat plus `claude update`. A copy loaded from a local folder (a clone) is left alone. (`hooks/update.ts`, modelled on Office Space's `/office-space-update`.)
-- `/plugin` > Marketplaces > loudroll > Update
-- `claude plugin update loudroll@loudroll` in a terminal
+Feeling unsure about a scene? `/loudroll-x` is the X-card. It pauses the story right now, with no questions.
 
-## Sound (#402)
+Every command is listed in [docs/commands.md](../docs/commands.md), or type `/loudroll-help`.
 
-The Claude Code plugin API can play audio: `$.audio.play` takes a file of the plugin's, a URL or base64 bytes, and the engine plays it with `afplay` on macOS. A terminal on Linux or Windows has no player and plays nothing, so the mod stays silent there (the table on loudroll.com has Web Audio sound for those hosts). Nothing is downloaded or shipped as a file: `packages/sound` synthesises 8-bit chiptune effects and one looping tune per mood in code, and the mod hands the engine a tiny WAV (about 3-20 KB per effect, 170-380 KB per tune, made on demand).
+## Host a game for friends
 
-- What plays follows the world, never the Game Master's say-so: the events a patch queues (attack, hurt, leap, smash, pickup, door, drink, emotes...), a new roll (and a natural 20 or 1), a clue found, an accusation, the reveal, the Lamplight goodnight, a Tuckaway day starting or lights out. The tune follows the mode and scene (tavern, the quest march, forest, dungeon, mystery parlour, island, bedtime).
-- On by default at volume 30, and only while a game is active. `/loudroll-sound off|on|volume N|test`; the choice is remembered in the plugin store. The default is one constant, `SOUND_DEFAULT` in `mod/hooks/sound.ts`. The first sound shows a one-line toast saying how to mute.
-- Every call is fire-and-forget and swallows errors; an engine that cannot play marks the module deaf and it stops rendering. A tune switches on a scene change (no crossfade: the engine's gain is fixed per clip). Clips are rendered once and cached (a tune is ~0.3 s of synthesis in Node, so the first scene of each mood costs one short pause in the hook runtime); effects closer than 250 ms together are one flurry. Known limit: a plugin hot reload mid-game starts a fresh module that cannot reach the previous loop (`/tabletop end` or the session ending stops it).
-- Ambience (#37): `packages/sound/src/ambience.ts` reads the scene's words and weather (`ambienceOf`, at most two layers) and renders one 4 s seamless loop per combination, mixed at `AMBIENCE_SHARE` (0.22, under the music's 0.4). `hooks/sound.ts` keeps it as a second loop beside the music: a place change starts the new bed and lets the old one play out for 1.5 s (the engine has no gain ramp, so the crossfade is an overlap), and `soundStop` (end, switch, session end) aborts both at once. Like the music loop it starts from a `$.clock.after(0)` callback, never inside a hook (#521). `/loudroll-sound ambience on|off` is the switch (saved in the same store entry).
-- `/loudroll-sound test` plays a sample even outside a game, on purpose, so you can set the volume.
-## Feedback
-`/loudroll-feedback [text]` sends a bug report or idea to the team as a GitHub issue (players have no "new issue" button, so this files one for them). Claude asks the type with a multiple-choice question (bug first), collects a short description, and calls the `loudroll_feedback` tool: `preview` returns the exact report to show you, `send` posts **only the previewed report** after you say yes (it takes no text of its own), and `cancel` forgets it. The tool refuses everything unless you ran `/loudroll-feedback` in the last 30 minutes (so text a game file or a player slipped to the model cannot send anything), and a preview goes stale after 10. A report is the type, your text (10-1500 characters), the Loudroll version, the game mode, your OS and your Claude Code version. It never includes a transcript, a campaign, a path, a name or an email; whatever you type is the only free text. The POST goes to `https://loudroll.com/api/feedback` (rate limited, so a 429 keeps the report and points to loudroll.com/feedback). While a table is hosted, tools outside the game are locked (remote player text is in play), so the command asks you to `/loudroll-table-unhost` first. Code: `hooks/feedback.ts`; contract shared with the site: `packages/protocol/src/feedback.ts`. Runbook: `docs/runbooks/feedback.md`.
+Your Claude Code is the only Game Master. Friends need no Claude and no install. They open a link in a browser. Up to 4 friends can join a table today; your own hero does not take a seat. Once payments open, your free games and a Table Pass seat up to 8.
 
-## What a turn costs (lean game session, #254)
-Every Game Master call re-sends the whole session context, so the mod keeps it small while a solo campaign is active:
-- **Lean game session** (`/loudroll-lean on|off`, default on): tools outside the game wait behind ToolSearch (still callable: the model loads one by name), and your CLAUDE.md, the skills and subagent lists and the auto-memory instructions are left out, the way the hosted Game Master agent runs. Flips only at start, resume, end, host and `/loudroll-lean`, so the prompt cache is rewritten once per flip, never turn to turn. A hosted table whose GM is the sandboxed agent keeps the full kit (that session is the host's own chat).
-- **Diff results:** `loudroll_world` answers with what the patch changed; `loudroll_look` reads the whole world.
-- **Rolling recap:** every 8 player turns the mod compacts between turns: older turns become one summary that keeps every name, item and place, the last 3 turns stay word for word. Interactive sessions only (a headless `-p` session has no plugin compaction; `/compact loudroll:recap` asks for the same by hand).
-- **Measuring:** `node scripts/cost-probe.mjs lamplight|adventure|offpath` plays a scripted session headless and prints per-turn input, cache read, cache write and output. `offpath` (a player who ignores every hook) also prints pacing per 10 turns: conflict beats, scene changes and rolls (#383); `--mod <dir> --tag before` plays another checkout's mod to compare.
+1. Start a game, then type `/loudroll-table-host`. The invite link is copied and shown in the pane.
+2. Send the link. Friends open it, type a name and ask to join.
+3. Let them in with `/loudroll-table-admit <name>`. Remove someone with `/loudroll-table-kick <name>`.
+4. `/loudroll-table-round` opens a round (60 seconds by default). Everyone says what they do. Run it again, or wait for the timer, and the Game Master plays the round out.
+5. `/loudroll-table-unhost` stops hosting. Your online table stays saved for 30 days after its last game. `/loudroll-end` stops it too.
 
-## Build your own game: `/loudroll-build`
-`/loudroll-build A lighthouse keeper's cat has to save the village from a sea witch` (or just `/loudroll-build`, and Claude asks for your story). Your story, in your own words, is the heart of the game; ready-made starting ideas are offered only if you want one.
+If the pane says the table is waiting, `/loudroll-table-retry` wakes the Game Master. If a player taps the X-card, the table pauses until you run `/loudroll-table-unpause`.
 
-1. Claude asks a few quick picks, each with the recommended answer first and why: what kind of game (Adventure, Mystery, Bedtime story), who runs it (Claude, you with Claude helping, or you alone), who it is for, and how many players. Then the game type's own picks (an adventure asks how much fighting and how long; a mystery asks what happened and how hard; a bedtime story asks who is listening) and, as multi-select, anything that must never happen and anything that stays off-screen. You can always answer in your own words instead.
-2. Claude writes the game from your story: characters (with secrets only the Game Master knows), places, things to find, fights, the story scene by scene, and handouts players read. It shows you an outline in plain words, never JSON or settings.
-3. Pick what to change (characters, places and fights, the story) or say it in your own words; Claude rewrites that part and shows the outline again. When you are happy, it is saved.
+The full walkthrough is in [docs/guides/host-with-friends.md](../docs/guides/host-with-friends.md).
 
-The game is saved to `~/.loudroll/campaigns/<name>.campaign.json` in the same format the website's builder and GM console use. `/loudroll-build <name>` reopens it to change it.
+**Safety while a table is live.** What players type is treated as data, never as orders. The Game Master runs as a separate agent that can only use the game's own tools, and every other tool in your session (shell, file edits, web, other agents) is locked until you stop hosting. The pane says "Campaign live: tools locked".
 
-4. Claude then asks **Start it now?** "Start it with friends" is one step: Claude becomes the Game Master, a table opens on loudroll.com with your game's first place on the board, and the invite link is copied (and shown in the pane; it is never printed in the chat). Send it to your friends; they open it on loudroll.com, pick a hero and ask to join; `/loudroll-table-admit <name>` lets each one in and `/loudroll-table-round` starts play. "Play it here" starts it in this chat, just you. "Later": `/loudroll-start --campaign <name>` any time (add `/loudroll-table-host` for friends).
+## Watch in a browser
 
-**Running a built game.** The first scene's place, characters and items are loaded onto the board from the campaign itself. The Game Master gets the campaign as fenced author data (the same shape an untrusted pack file gets): characters with their GM-only secrets, places, fights, scenes and beats as cues, handouts. It follows the scenes but follows the players first. A bedtime-type game runs with the Lamplight Storyteller rules. Hosted, the sandboxed Game Master agent gets the same orders plus the hosted-table rules. Logic: `packages/campaign/src/run.ts` (`campaignWorld`, `campaignPrompt`). When Claude runs the game, the outline you see during the build keeps the characters' secrets back so you can play unspoiled.
-Live check with a real Game Master agent: `BUILT=1 ROUNDS=1 npm run mod:hosted-smoke` starts a saved built game through the tool's "start with friends" path on a local relay and plays a round (spends a little model usage).
+A solo game also shows in a browser tab at full speed, and the same page is the game library. `/loudroll` and `/loudroll-start` print the link. In the Claude desktop app the Game Master opens it in the built-in browser pane for you. `/loudroll-watch` prints it again, `/loudroll-watch share` makes a read-only link for friends who just want to watch, and `/loudroll-watch off` stops sending the game to the browser at all.
 
-**How it works.** The interview is your session's Claude (it uses Claude Code's multiple-choice question tool). The `loudroll_campaign` tool does the parts that must not depend on the model (`hooks/build.ts`, logic in `packages/campaign/src/build.ts`): `questions` (round one from your story, round two from the game type), `draft` (a valid starter campaign plus the brief, using the same section shapes as the website's "Draft with AI"), `check` (validation; problems go to Claude, the plain outline to you), `save`, `open` and `start` (the "Start it now" step: Claude cannot run a slash command, so the tool starts and, with friends, hosts the game itself). Game types are data (`GAME_TYPES`): a new type adds its questions, defaults and drafting notes there, not a new command. The tool is deferred (no per-request cost) until the command runs.
+The secret part of every link is after the `#`, so it is never sent to a server in a URL. While a browser tab is open, the pane drops to a light view to save your computer's effort.
 
-## Lamplight: bedtime story mode
-`/loudroll-start lamplight The Sleepy Cloud` (or `/loudroll-start lamplight`) starts a cozy story instead of an adventure. The mode is saved with the campaign (`/loudroll-resume` keeps it).
-- **The Storyteller (Game Master prompt swap):** short soothing turns (2-4 calm sentences), sensory cozy detail, 2 or 3 gentle choices each turn, no combat, no peril, no villains, no cliffhangers, no dice unless you ask, a slow slide toward sleep.
-- **Sleep timer:** a story turn counts when the story moves (the Game Master's first `loudroll_world` patch after you speak), not on every message, so out-of-character chatter does not run the clock down (`/loudroll-lamplight-turns N` sets it by hand; an inflated counter from older builds is reconciled to the patch count). Two turns before the end the Game Master is told to wind down; on turn N (12 by default) it narrates a closing and the pane fades to night (moon, stars, "Goodnight"). `/loudroll-lamplight-goodnight` does the same on demand. After that the Game Master only whispers goodnight.
-- **Pane mood:** dim warm palette with a soft vignette, a lantern glow around the hero, twinkling stars, drifting fireflies, slower idle and walking motion, cream "soft" speech bubbles that stay longer, a "~ Lamplight ~" label. The dice tray appears only if a roll is made (the Game Master does not roll unless asked).
-- Adventure mode is unchanged. Saves without a mode are adventures.
+## Where your data goes
 
-## Character HUD (band above the prompt)
-While a campaign is active a slim band above the chat prompt shows live character details (1-3 rows on the terminal, a small SVG strip with the hero's portrait on desktop). `/loudroll-hud on|off` toggles it (default on). Nothing shows when no campaign is active or the campaign is paused.
+On your computer:
 
-- **Contract (GL3, loudroll#130):** a game DECLARES up to 6 typed slots once at setup; every slot READS a `source` path over world state. The GM never writes HUD content; it keeps the world true (hp, rolls, entities, `state`) and the band follows. Layouts: `per-seat` (default), `party` (one row per hero), `focus` (resident = the nearest NPC).
-- **Kinds (closed list):** `bar` `pips` `meter` `counter` `tag` `text` `inventory` `hotbar` `clues` (mystery only) `face` `roll` `dayclock`. Slot fields: `id`, `kind`, `label` (12 chars), `source`, optional `max` (number or numeric source), `color` (berry moss gold sky ember plum slate), `icon`, `values` (face), `maxChars`, `selected` (hotbar), `format` ("turn {value} of ~{max}", a mod extension).
-- **Sources (paths, never code):** `entity.name|hp|maxHp|sprite`, `seat.lastRoll|clues`, `resident.name|hp|maxHp`, `world.title|scene|biome|turn|cast|foes|party|story|clock|cluesFound|cluesTotal|accusationsLeft|suspicion|status|sleepTurn|sleepOf|mood`, `relation(a,b)`, and `world.<id>` for a value the GM keeps with `state`. Unknown source or kind fails validation. Mystery sources come from the public board only (the sealed case is unreachable).
-- **Built-in HUDs:** adventure = portrait, hero name, HP bar, last roll, scene (party layout with 2+ heroes); Lamplight = who is in the story, sleep meter "turn 5 of ~12", mood face; mystery = clock, clues x/total, suspicion markers, accusations left, case status; anything else = title + scene.
-- **Declaring one:** `loudroll_world` takes `hud: {layout?, title?, portrait?, slots, reset?}` and `state: {gold: 14, ...}` (null removes). Declared once; a second declaration needs `reset: true`. A bad declaration rejects the whole patch with the reason.
-- **Files:** `packages/world/src/hudschema.ts` (validation, pure), `packages/world/src/hud.ts` (built-in declarations, source resolution, the model), `packages/render/src/hudview.ts` (terminal rows and desktop SVG), the `AbovePrompt` hook in `hooks/register.tsx` (bundled through `vendor.js`). Tests: `packages/render/src/hud.test.ts`, `hooks/hud.wiring.test.tsx`. The observer logs `hud-overflow` when slots had to be dropped or shortened.
+- Your saved games and settings (sound, hero band, low-cost mode) live in the plugin's own store.
+- Games you build are saved in `~/.loudroll/campaigns` and `~/.loudroll/packs`.
+- A small log of problems the game spotted in itself is kept in `~/.claude/loudroll-observer/`. It is about the board (things drawn on top of each other, patches that were refused), not your chat. `/loudroll-dev-observe` reads it.
 
-## Murder mystery
-`/loudroll-start mystery` starts a case at night in a manor (or an inn). You are the detective; Claude is the Game Master.
+On loudroll.com:
 
-**Start**
-- `/loudroll-start mystery --case hollowmere` plays **Murder at Hollowmere Manor** (six suspects, ten clues, six rooms). `--case kettle` plays **The Last Course at the Crooked Kettle** (an inn: taproom, kitchen, cellar, herb yard, office). Both are hand-written and sealed straight from data, so the truth never shows up in a tool call.
-- `/loudroll-start mystery [title]` with no `--case` has the GM invent a fresh case and seal it with `loudroll_case` before the first word of narration. The seal is validated for fairness (below); a rejected case is fixed and resealed.
-- `--difficulty cozy` gives three accusations; `classic` (the default) gives one.
+- **Hosting a table, or watching in a browser,** sends the game's board, story and dice to `relay.loudroll.com` so friends and the browser page can see them. Turn the browser view off with `/loudroll-watch off`. Ending a game deletes its table, and an idle one expires on its own.
+- **`/loudroll-feedback`** sends a report only after Claude shows you exactly what will be sent and you say yes. It holds your text, the Loudroll version, the game type, your system and your Claude Code version. It never sends your chat, your game, a path, a name or an email.
+- The AI runs on your own Claude plan. Loudroll never asks for an AI key and never sees your login.
 
-**Play** (just talk)
-- *Look around / search* a room: the GM narrates and, when you find something, pins it to the **clue board** (the cork strip at the bottom of the pane; only clues you have found ever show).
-- *Question* a suspect: they answer in a speech bubble and react (sweat, glare, cower, jump). Suspects lie only to protect their own secret; clues can catch them.
-- *Move* between rooms: parlor, library, study, kitchen, garden, cellar (taproom at the inn). Each has its own night-time room art with candlelight and floor mist.
-- Optional dice: a hard search or a stubborn witness may get a fair d20 roll. A failed roll means the clue turns up later, never that it is lost.
-- *Review notes*: `/loudroll-mystery-notes`, or ask. *Mark suspicion*: `/loudroll-mystery-suspect crane high` puts a red badge on that portrait.
-- The case clock (bottom right) moves 10 minutes per turn.
+Nothing else leaves your computer.
 
-**Accuse** when you are sure: `/loudroll-mystery-accuse Silas Crane with the letter opener because of the forged contract`, or say it in the chat. The tool, not the GM's mood, decides. Right: the pane goes black, a spotlight opens on the killer, and a **SOLVED** banner shows your grade. Wrong in classic (or out of tries in cozy): **WRONG**, the real killer in the spotlight. A wrong guess in cozy with tries left shows a red "NOT THE KILLER" bar and play continues. A recap card lands in the log.
+## Sound
 
-**Grade** (A to C): the share of clues that mattered you found (red herrings don't count), turns used against par (two per clue plus four), whether you named the weapon, minus one per wrong accusation.
+Sound is on at a low volume and plays only while a game runs: dice, hits, doors, clues and a small looping tune. It plays through the system player on a Mac. On Linux and Windows the pane stays silent. Change it with `/loudroll-sound` (`on`, `off`, `volume 0-100`, `test`, `ambience on|off`) or mute just the tune with `/loudroll-music off`.
 
-**What is in a case** (`types/index.d.ts` `MysteryCase`): title and setting; the victim; 2-7 rooms and where it opens; the opening time; 4-6 suspects (name, short map tag, role, sprite, personality, alibi, secret, motive); the culprit, method, weapon (plus synonyms) and motive; a timeline; 6-10 clues (title, item icon, room or "anywhere" for testimony, what you see, what it means, who it implicates or clears, which of means/motive/opportunity it proves, red-herring flag); and the solution.
+## Troubleshooting
 
-**Fair play, enforced** (`validateCase` in `hooks/mystery.ts`): at least three honest clues implicate the culprit and between them prove means, motive and opportunity; only clues flagged as red herrings may implicate an innocent; nothing clears the culprit; every clue is in a room the case uses (at most three "anywhere"); clues are spread over at least three rooms.
+**`Unknown command: /loudroll-help`.** The plugin did not load. Nothing is shown in the chat. Run `/plugin`, open the **Errors** tab and read the message under `loudroll`. Then run `claude update` and start a fresh session. Older Claude Code versions can fail to read the plugin's files.
 
-**Sealed means sealed.** The case lives in the save (`world.mystery.case`) but the pane is drawn only from the public board (`world.mystery.board`: roster, found clues, suspicion, accusations, clock, verdict). Tool results before the reveal never carry the solution, the method, the motive or anyone's secret (tests assert this, and that the culprit's name appears in the pane only as their name tag). The GM gets the truth in its system prompt and through `loudroll_case {action: "review"}`. **Caveat:** for a GM-generated case, the `loudroll_case` seal call's input holds the whole case; don't expand that tool call in the transcript. The hand-written cases avoid this.
+**The pane is in the way.** `/loudroll-pane hide` hides it for the session and the game keeps going. `/loudroll-pane show` brings it back. `/loudroll-hud off` hides just the hero band.
 
-**Tools the GM uses for a mystery**
-- `mcp__loudroll__loudroll_case`: `{action: "seal", case}` (validated, stored, stages the opening), `{action: "review"}` (private re-read), `{action: "notes"}` (the public notebook), `{action: "accuse", suspect, weapon?, motive?}` (decides and closes or continues the case).
-- `loudroll_world` gains `clue: ["id"]` (only in the room where that clue is hidden), the manor rooms as biomes (`manor` is the parlor, `library`, `study`, `kitchen`, `garden`, `cellar`), people sprites `butler, noble, lady, merchant, knight, king, cook, detective`, clue items `knife, scroll, gem, crown, cup, book, boot, glove`, and the reactions `sweat` and `glare`.
+**The pane sits blank after an update.** Run `/reload-plugins`. It starts animating again on the next turn.
 
-**Tips:** search every room once before you accuse; the clue board shows what you've seen but not what it means. Alibis that two clues contradict are where the case breaks. In classic you get one shot.
+**The game feels slow.** `/loudroll-perf` shows where the last few turns spent their time.
 
-**Host a mystery for friends (#302).** `/loudroll-start mystery --case hollowmere` (or `kettle`, or `/loudroll-start mystery` and let the Game Master seal a fresh case), then `/loudroll-table-host`. Friends open the invite on their phones and join as detectives; `/loudroll-table-admit <name>` each, then `/loudroll-table-round` opens the case. From there everything happens on the phones and you run nothing more:
-- Friends can bring a character they built on /character (the join form offers it at a mystery table too) and a 140-character "how my detective talks" line (#418, #420). Every seat is drawn on the board as a row of detectives along the bottom edge, in their own look, and the party panel draws every other seat as a detective. The Game Master gets each detective's line with the opening and with their interviews, as untrusted text (escaped, capped, never a source of evidence); it never goes to the other phones.
-- Each phone gets its own dealt clues. "Question" a suspect and the game hands that detective a clue only they see; "Share with the table" pins one to everyone's board. Suspicion meters count only the clues that phone can see.
-- One detective puts an accusation (suspect, weapon, motive) to the table; a majority vote carries it. The lights go out, the culprit steps into the spotlight, and every phone checks the answer against the commitment sealed before play ("Verified").
-- The game itself (`packages/mystery`, run by the mod) holds the sealed case and decides every clue, vote and the reveal; a private clue is a relay `game` event addressed to one seat, and the relay never sends it anywhere else. The sandboxed Game Master agent narrates the opening, voices each questioned suspect's reaction, and narrates the reveal, but it is never told the culprit, a clue or a secret before the vote, so nothing it says can leak one. It must be the sandboxed agent: `--fallback` is refused for a mystery, because your own session already knows the answer.
-- The case converts from the mod's format with `tableCaseOf` (about a third of the clues are dealt, the rest come from questioning a witness the clue does not concern; testimony comes from the suspect it quotes). The accusation lists come from the case's `table` part: a short neutral label for the true motive (none of them may name a suspect) plus 2-4 wrong weapons and motives. Hand-written cases carry it; the Game Master is asked for it when it seals; a case without it, a case you already played solo, or one that is closed is not hosted (the reply says why).
-- Limits: detectives are fixed when the case opens (a late joiner watches but cannot investigate; at a two-detective table a detective who leaves can block the vote). Tables on the public relay seat 4. The whole case runs in one long relay round that the host keeps open; the round panel is hidden on the phones.
-- Smoke run with a real Game Master: `npm run mod:hosted-mystery-smoke` (local relay, three 375px Playwright phones, a full short case; spends a short haiku session).
+**A friend's phone looks stuck.** Ask them to reload the page. They keep their seat. Still stuck? `/loudroll-table-invite` and send the link again.
 
-## Tuckaway: the island of residents (GM6)
-`/loudroll-start tuckaway [island name]` (or `/loudroll-start tuckaway`) starts a cozy island. You make one or two residents (a name, a look, three traits and a catchphrase); the Game Master moves in 4-6 quirky neighbours. Rules: `packages/world/src/island.ts` (pure, tested in `island.test.ts`). Mod wiring: `hooks/tuckaway.ts` (GM prompt, the `loudroll_island` tool, the pane strip) and `hooks/register.tsx`.
+**Something else.** Type `/loudroll-feedback`, or open an issue on this repo.
 
-**A day (about ten minutes).** The Morning Gazette (three headlines written from the overnight facts), two or three residents who need help (a wish, a worry or a squabble), one free action, then lights out and a dream peek (the pane goes to the dream). A new real day starts the next day when you come back (`/loudroll-resume`); a missed week catches up at most three nights. `/loudroll-tuckaway-newday` starts the next day now.
+## Update
 
-**Fair dice, no combat.** The overnight tick picks 3-5 pairs who met and rolls a d20 for each (1-5 cooler, 6-10 nothing much, 11-19 warmer, 20 a moment); helping rolls a visible d20 (+3 for a gift they like, -3 for one they dislike, +1 for advice or an introduction). Only dice and player actions move relationship scores (-100..100; friend at 25, best at 70, rival at -25); the Game Master explains why. Romance is off.
+Run `/loudroll-update` inside Claude Code, then `/reload-plugins`. It asks the `claude` command-line tool to refresh the marketplace and update the plugin, using your own git login, and tells you `updated X -> Y` or `already current`. If it cannot, it prints the manual steps.
 
-**Real people.** A resident based on a real person waits until the player types `/loudroll-tuckaway-consent <name>` (the Game Master cannot do it, and cannot seed one). They never get romance, and the Gazette, memories, needs and dreams refuse jokes about their body, identity, health, money or private life. `/loudroll-tuckaway-moveout <name>` removes anyone from the map, the relationships, the headlines and every memory.
+By hand: `/plugin`, then Marketplaces, then loudroll, then Update. Or in a terminal: `claude plugin marketplace update loudroll`, then `claude plugin update loudroll@loudroll`.
 
-**Commands.** `/loudroll-tuckaway-gazette` · `/loudroll-tuckaway-residents` · `/loudroll-tuckaway-visit <name>` (their home, the apartment scene) · `/loudroll-tuckaway-consent <name>` · `/loudroll-tuckaway-moveout <name>` · `/loudroll-tuckaway-newday` · `/loudroll-tuckaway-goodnight` (lights out).
+A copy loaded from a local folder (a git clone) is never touched. Pull the repo instead.
 
-**The pane and the HUD.** Biomes `island` (the plaza), `apartment`, `dream`; resident looks `baker prankster softie fixer gossip drifter`; hearts, zzz, notes and sparkles (`fx`). Under the picture an island strip shows the day, the Gazette, who needs help (with mood dots) and the strongest relationships. The HUD band shows the day, the nearest resident's mood, your bond with them, how many need help, and friendships.
+## Uninstall
 
-**Hosting an island.** `/loudroll-table-host https://relay-staging.loudroll.com` works with Tuckaway. Each browser seat moves in one resident of their own (the Game Master calls `move_in` with `seat: <their name>`); everyone gets the island view as a relay `game` event `{ tuckaway: IslandMsg }` after every change; an island round is always open (friends just type; the Game Master answers each action as it arrives, one at a time, and an empty round just reopens; there is no host approval step on an island, so the host sees each chip as the Game Master answers it). An island hosts in fallback mode by default (this session is the one Game Master, so the host keeps playing in this chat and those answers reach the seats too; host from an empty folder; `--agent` uses the sandboxed agent instead). Integration: `npm run mod:integration:tuckaway` (wrangler dev, or `RELAY_URL=...`). Friend-facing steps: `docs/play/tuckaway.md`.
+```
+claude plugin uninstall loudroll@loudroll
+```
 
-## Character HUD (band above the prompt)
-While a campaign is active a slim band above the chat prompt shows live character details (1-3 rows on the terminal, a small SVG strip with the hero's portrait on desktop). `/loudroll-hud on|off` toggles it (default on). Nothing shows when no campaign is active or the campaign is paused.
+Your games in `~/.loudroll` stay. Delete that folder yourself if you want them gone.
 
-- **Contract (GL3, loudroll#130):** a game DECLARES up to 6 typed slots once at setup; every slot READS a `source` path over world state. The GM never writes HUD content; it keeps the world true (hp, rolls, entities, `state`) and the band follows. Layouts: `per-seat` (default), `party` (one row per hero), `focus` (resident = the nearest NPC).
-- **Kinds (closed list):** `bar` `pips` `meter` `counter` `tag` `text` `inventory` `hotbar` `clues` (mystery only) `face` `roll` `dayclock`. Slot fields: `id`, `kind`, `label` (12 chars), `source`, optional `max` (number or numeric source), `color` (berry moss gold sky ember plum slate), `icon`, `values` (face), `maxChars`, `selected` (hotbar), `format` ("turn {value} of ~{max}", a mod extension).
-- **Sources (paths, never code):** `entity.name|hp|maxHp|sprite`, `seat.lastRoll|clues`, `resident.name|hp|maxHp`, `world.title|scene|biome|turn|cast|foes|party|story|clock|cluesFound|cluesTotal|accusationsLeft|suspicion|status|sleepTurn|sleepOf|mood`, `relation(a,b)`, and `world.<id>` for a value the GM keeps with `state`. Unknown source or kind fails validation. Mystery sources come from the public board only (the sealed case is unreachable).
-- **Built-in HUDs:** adventure = portrait, hero name, HP bar, last roll, scene (party layout with 2+ heroes); Lamplight = who is in the story, sleep meter "turn 5 of ~12", mood face; mystery = clock, clues x/total, suspicion markers, accusations left, case status; anything else = title + scene.
-- **Declaring one:** `loudroll_world` takes `hud: {layout?, title?, portrait?, slots, reset?}` and `state: {gold: 14, ...}` (null removes). Declared once; a second declaration needs `reset: true`. A bad declaration rejects the whole patch with the reason.
-- **Files:** `packages/world/src/hudschema.ts` (validation, pure), `packages/world/src/hud.ts` (built-in declarations, source resolution, the model), `packages/render/src/hudview.ts` (terminal rows and desktop SVG), the `AbovePrompt` hook in `hooks/register.tsx` (bundled through `vendor.js`). Tests: `packages/render/src/hud.test.ts`, `hooks/hud.wiring.test.tsx`. The observer logs `hud-overflow` when slots had to be dropped or shortened.
+## How it works
 
-## Playtest observer
-The game watches itself while it is played and keeps a log Claude can read. It is **on by default in every campaign**, never draws in the pane and never interrupts play.
+For the curious.
 
-- **Log file (JSON lines):** `~/.claude/loudroll-observer/observer.jsonl` (outside the mod folder, so writing it never triggers a hot reload; `/loudroll-help` prints the absolute path). Rotates at ~1 MB to `observer.1.jsonl`. Line shape: `{ts, campaign, mode, seq, kind, severity, detail, entities?, count, last?}`. The same issue + entities within 30 s is one line whose `count` rises.
-- **Read it each turn (one line):** `tail -n 40 ~/.claude/loudroll-observer/observer.jsonl`. New warn/error issues are also added as hidden context to the next message the player sends, and the Game Master prompt carries a standing note with the path.
-- **Commands:** `/loudroll-dev-observe` (counts by kind + 5 most recent), `/loudroll-dev-observe clear` (archives the log to `.1.jsonl`), `/loudroll-dev-observe off|on`. The last 50 issues also live in `$.state` (`loudroll.observer`).
-- **Detectors (`hooks/observer.ts`, pure):** sprite overlap, bubble covering a sprite or a name tag, name tags overlapping, entity in the world but not drawn / drawn but not in the world / off the board / no sprite art, text truncation (names over 12, speech over 4-5 lines, long titles), blank pane while a campaign is active, HUD "Nobody here yet" while characters exist, rejected patches and rolls (with the reason), tool calls with no campaign, stuck animations/bubbles/queues, frame-time spikes, dropped clock ticks, watchdog restarts, Lamplight rule breaks (a dice roll, or attack/charge/die/hurt/flee/cower, a monster or hp), thrown errors in any hook, and a sleep-timer counter that looks wrong. Visual issues must persist over several checks (about 2 s) so a hop or a walk never logs.
-- Layout checks read the renderer's own output (name tags via `nameTags`, bubble boxes from the SVG), so they follow the renderer instead of copying its math.
-- Tests: `hooks/observer.test.ts` (detectors, dedupe, rotation, summary), `hooks/observer.wiring.test.tsx` (commands, file output, briefing, turn counter).
-
-## Tools the Game Master uses
-- `mcp__loudroll__loudroll_world`: patch the world (scene, entities, actions, speech, remove, log). Atomic; bad patches are rejected with reasons. Entities placed on a taken tile are nudged to a free one (the result says so).
-
-### Motion and actions
-`actions: [{id, action, target?, element?, emote?}]`, played in order about half a second apart:
-- `rest` (settles low, little z's), `yawn` (a stretch and "ahh~"), `wave` (a friendly wave): the calm actions, mostly for Lamplight.
-- `walk`, `talk`, `hurt`, `die`: as before (hurt shoves the body a quarter tile; die collapses, skeletons fall apart into bones, goblins/slimes burst into ash/goo).
-- `attack` (target): wind-up, lunge, recoil, white hit-flash and a small screen shake when it lands.
-- `charge` (target): runs to the tile beside the target, strikes, walks home. The world position does not change.
-- `cast` (target?, `element`: `fire|purple|ice|lightning|holy`, alias `color`): wind-up glow, arcing projectile (lightning zaps), impact burst in the spell colour. Default colour: mage purple, cleric holy, else blue.
-- `dance` (about 1.5 s of hops, shuffles, turns and music notes), `jump`, `spin`, `celebrate` (hops and confetti), `cower` (shrinks and trembles).
-- `flee` (target?): really moves the entity up to 5 steps away from the target or the nearest threat (an explicit x/y in the same patch wins); runs with dust.
-- Living-world beats (#382): `chase` (target) runs to the free tile beside the target; `leap` (target, or with an x/y in the same patch) jumps there in one arc and lands with a squash (with neither, a hop on the spot); both really move the entity. `smash` (target?) raises, holds and slams: an item target shatters (shards, CRASH, shake) and leaves the map, a body takes the hp drop at the slam. `pickup` (item target) reaches and the item flies into the picker's hands and leaves the map. `open` (target) reaches and the lid pops with a glint. `work` (target?, `element?`) is busy hands for about 2.4 s: `fire`/`lightning` sparks for a forge or soldering, dust with no element for sweeping. `drink` (item target, else a cup) lifts it to the mouth. `emote` (`emote: alarm|question|love|anger|laugh|sad|idea|cheer`) pops a picture above the head with a matching beat. `fall` knocks a body down and it gets back up; `dodge` sidesteps away from the target.
-- Movement styles (movement into gameplay): `sneak` (slow, crouched, dimmed, silent; on the spot it crouches and glances about), `fly` (a glide at 5.5 tiles/s, straight over bodies, arms out and lifted 1.4 tiles while it travels, a dust puff on landing; the world `z` is untouched) and `swim` (low in the water, ripples at the feet; not tied to a biome, the ripples are the water). Like `walk`, each moves the entity to the x/y in the same patch, or, with a `target` and no x/y, to the free tile beside it (a `walk` with a target does the same). A **gait** (`gait`: `amble|brisk|stagger|scuttle|clank`, an optional entity property) changes a plain walk's pace and bob: amble slow and soft, brisk quick, stagger sways, scuttle low and fast, clank heavy with dust; goblins scuttle, knights clank, skeletons stagger and kings amble unless the Game Master sets one. The Game Master's frame carries a compact beat-to-movement map (approach = walk, pursuit = chase, fear = cower then flee, stealth = sneak, a big moment = leap, a mishap = fall, magic or a dream = fly, water = swim). If the narration moves someone and no patch did, the mod adds a default sneak, swim, fly, chase or walk (`fallbackMove`, #393's other half) and tells the Game Master next turn (`silent-move`). When nobody travelled but the narration names a character moving ("Wren tiptoes past the guard"), `fallbackPose` plays that motion where they stand: a crouch-creep, a hop, a spin, a pace, never a new position (a mystery plays poses only: pace, back off, sweat). Negated ("doesn't move"), hypothetical, quoted and world-changing lines play nothing, and a turn with no motion at all still gets the light bulb. **Any other way of moving:** the world tool's action takes `as` (a short phrase, read by the offline resolver), `then: true` (wait for the action before it in the same patch: cause, then reaction) and an exact `move` recipe; words the board could not show come back in the tool result as one `not shown yet: moonwalk (played: walk)` line and in the observer log. All of it is in the shared renderer (`packages/render/src/sim.ts`), so the pane and the web board move alike, and reduced motion settles each patch to its end state.
-- Anything removed from the map fades out instead of vanishing.
-- Moving an entity (new x/y) walks it tile by tile around bodies at 5 tiles/s with a hop per step; send another patch mid-walk to chain a move. The pane draws between the 100 ms sim ticks (a half-tick frame only while a body, spark or number slides, never for a bubble or a fade, since every redraw costs the host an SVG parse, #400; the web board up to 30 fps), so walking, running and leaping slide instead of stepping.
-- Hp changes in the same patch pop floating numbers when the blow lands (`-4` red, `+3` green); an attack on a target whose hp did not drop shows MISS and the target dodges.
-- Idle life: breathing, NPCs look around and fidget, monsters sway (skeletons rattle), torch/crystal light flickers in dungeons, caves, taverns and night scenes.
-
-- `mcp__loudroll__loudroll_roll`: `{die?: 4|6|8|10|12|20|100, modifier?: -30..30, label?, mode?: normal|advantage|disadvantage, who?, also?: [{who, die?, modifier?, label?, mode?}] (max 4)}`. Random comes from `crypto.getRandomValues` inside the mod, not the model. **Foes and NPCs roll too (#509):** `who` names the roller (the label the table sees becomes `Goblin: bites Brynn`) and `also` carries the foes' and NPCs' rolls in the SAME call as the hero's, so their attacks, saves and checks cost no extra model round trip (#508). Each is its own fair throw (on the relay when hosting, so every one lands in the dice tray and can be cited); the pane plays them one after another (`world.rolls`, queued in `packages/render/src/sim.ts`). Only core-quest and pack-file games carry `who`/`also` in the tool schema; the Game Master prompt (`packages/pack/src/frames.ts`, hosted brief in `packages/host/src/brief.ts`) tells it to use them in fights and tense moments. Tests: `packages/world/src/roll.test.ts`, `packages/render/src/sim.test.ts`, `hooks/register.test.tsx`, `hooks/host.test.tsx`.
-- `mcp__loudroll__loudroll_look`: read the current world.
-
-## Files
-`hooks/mystery.ts` (murder mystery: case validation, sealing, clues, accusation, grading, GM prompt) · `hooks/cases.ts` (the two hand-written cases; spoilers) · `hooks/hostmystery.ts` (a hosted mystery: what the Game Master is told, the wakes, the round keeping) · `hooks/observer.ts` (playtest observer) · `hooks/register.tsx` (commands, tools, Game Master and bedtime prompts, sleep timer, pane, reload safety, host-mode wiring) · `host/client.ts` (relay API) · `host/host.ts` (polling, rounds, outbox; no `$`) · `host/escape.ts` (player text to inert blocks) · `host/lockdown.ts` (the tool lock) · `hooks/vendor.js` (**generated**, see below) · `types/index.d.ts` (**generated**).
-
-## Shared code is vendored, not edited here
-World rules, patches, dice, grid/paths, motion (`sim`), SVG drawing (`render`), sprites and scenery live in `packages/world` and `packages/render` at the repo root, where the website uses the very same code. A mod cannot import outside its folder, so `scripts/build-mod.mjs` esbuild-bundles those packages into `hooks/vendor.js` (committed) and derives `types/index.d.ts` from `packages/world/src/types.ts`. `register.tsx` imports only from `./vendor.js`.
-
-**To change game rules, animation or art:** edit `packages/*`, run `npm run build:mod` at the repo root, commit the regenerated files. CI runs `npm run check:mod` and fails when they are stale. Never edit `vendor.js` by hand. The mod's own tests (`register`, `host`, `escape`) stay here; the rules/sim/render/dice tests run under root `npm test`.
-
-## Reload behaviour
-Editing the mod hot-reloads it. After a reload the next turn re-registers the tools and restarts the pane clock (`ensureLive`); the pane's watchdog restarts the clock when it redraws. Details: `sideprojects/tabletop/docs/solutions/claude-code-mod-hot-reload-drops-timers-and-registration-2026-10-07.md`.
-
-## Tests and checks
-`npm run check:mod` (bundle is current) · `npm run mod:validate` · `npm run mod:test` (both use the CLI pinned in the root `package.json`, not the global `claude`) · `npm run mod:integration` from the repo root (starts `wrangler dev` for the relay and drives `host/host.ts` against it with scripted players) · type-check with a scratch tsconfig outside this folder (see the header of the plugin types file).
+- **The Game Master is Claude.** In a solo game it is your own session. The plugin adds a system prompt, three game tools (`loudroll_world` patches the world, `loudroll_roll` rolls fair dice from `crypto.getRandomValues`, `loudroll_look` reads the world) and the pane. Dice come from the plugin, never from the model.
+- **The world is plain data.** Scene, heroes, props and hit points are a JSON world that every change patches. A bad patch is rejected with the reason, so the story cannot break the board.
+- **The pane** is drawn from that world as SVG at a steady clock. The website draws the same world with the same code.
+- **The plugin is self-contained.** The shared rules and drawing code are bundled into `hooks/vendor.js`, and `types/index.d.ts` is generated alongside it. Neither is edited by hand.
+- **Hosting** talks to a relay over HTTPS: it polls seats and actions, sends a heartbeat, and pushes each world patch and the story in order.
+- **Lean game session.** `/loudroll-lean` (on by default) keeps your other tools and your CLAUDE.md out of the game session, so each turn costs less of your plan. `/loudroll-lean off` brings them back.
 
 ## Known limits
-- One campaign; the pane is the only view (no sound).
-- A hosted mystery seats its detectives when the case opens (late joiners watch). Starting another game while a table is live is refused (#187): `/loudroll-table-unhost` first. A GM-generated case is visible in the seal tool call's input if you expand it.
-- Up to 4 heroes, 14 entities, 16x10 grid; at most 3 speech bubbles show at once.
-- If the pane sits idle right after a reload it resumes animating on its next redraw or the next turn.
-- Solo: the Game Master is the session's own Claude (a system-prompt section). Hosted: a sandboxed GM agent (fallback: the session's Claude), see above.
-- Hosted: your Game Master's rolls are logged on the relay (the same fair dice, with ids) so players watch them land in the dice tray, and the next outcome patch cites them; the round's actions are not editable, only droppable; save/export of the relay log is not built yet.
+
+- Up to 4 heroes, 14 things on the board and a 16 by 10 grid. At most 3 speech bubbles show at once.
+- Starting another game while a table is live is refused. Run `/loudroll-table-unhost` first.
+- A hosted murder mystery seats its detectives when the case opens. Late joiners watch.
+- Sound plays on a Mac only.

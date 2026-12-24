@@ -1,7 +1,7 @@
 // The tool lockdown while a hosted campaign is live. Remote player text can
 // reach the Game Master's loop, so every tool outside the game is refused, in
 // every loop of the session (the GM agent's and the main one). This is the
-// backstop behind the GM agent's own one-tool list (spike S1).
+// backstop behind the GM agent's own one-tool list.
 //
 // The hook that applies it is written fail-closed in register.tsx:
 //   on('tool.call', guard).catch(($, e, next) => next.called ? next(e) : { deny })
