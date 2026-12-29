@@ -10,9 +10,9 @@
 // from ./vendor.js plus a tiny store handle register.tsx passes in; no network, no files.
 
 import {
-  CHAR_SPRITES, LOOK_ACCS, LOOK_LIMITS, LOOK_PETS, LOOK_SCHEMA, accLabel, addParts, isBuiltLook, isIsland, checkLookDraft, drawnSummary, gapLines, heroLooks, lookFixPrompt, lookPrompt, parseLook, serializeLook, validateLook, wornKind,
+  CHAR_SPRITES, LOOK_ACCS, LOOK_LIMITS, LOOK_PETS, LOOK_SCHEMA, accLabel, addParts, isBuiltLook, isIsland, checkLookDraft, drawnSummary, gapLines, heroLooks, lookFixPrompt, lookPrompt, parseLook, serializeLook, validateLook, waitingSeats, wornKind,
 } from './vendor.js'
-import type { CharacterLook, Looks, TabletopWorld } from './vendor.js'
+import type { CharacterLook, Looks, SeatLook, TabletopWorld } from './vendor.js'
 import type { Seat } from './host/client'
 
 export const CHARACTER_TOOL = 'mcp__loudroll__loudroll_character'
@@ -77,6 +77,16 @@ export async function loadCharacterLook(store: CharacterStore): Promise<Characte
   return clampLook(raw) ?? null
 }
 
+/** The seated players as the board dresses them: what each built or picked, nothing guessed. */
+const seatLooks = (seats: readonly Seat[]): SeatLook[] => seats.filter(s => s.role === 'player' && s.status === 'active' && !s.spectator).map(s => {
+  const look = clampLook(s.look)
+  return { seat: s.seat, name: s.name, ...(look ? { look } : {}), ...(s.hero ? { hero: s.hero } : {}) }
+})
+
+/** Seated players with no hero on the board yet, drawn along the pane's bottom edge (a mystery draws its own suspects). */
+export const paneWaiting = (world: TabletopWorld, seats: readonly Seat[] | undefined): SeatLook[] =>
+  !seats || world.mystery ? [] : waitingSeats(world, seatLooks(seats))
+
 /**
  * Which heroes the pane draws as a player's own character (#355). Hosting: every seated player's look from
  * the relay plus the host's own saved character, on their hero (`p<seat>`, else the hero with their name).
@@ -85,10 +95,7 @@ export async function loadCharacterLook(store: CharacterStore): Promise<Characte
 export function paneLooks(world: TabletopWorld, o: { seats?: readonly Seat[]; mine?: CharacterLook | null }): Looks {
   if (isIsland(world)) return {} // residents are heroes with looks of their own
   if (o.seats) {
-    const players = o.seats.filter(s => s.role === 'player' && s.status === 'active').map(s => {
-      const look = clampLook(s.look)
-      return { seat: s.seat, name: s.name, ...(look ? { look } : {}) }
-    })
+    const players = seatLooks(o.seats)
     // The relay holds players' looks; the host's own character is only in their store, and the seat list may not
     // have arrived yet, so the host is added from the store alone (#373).
     const host = o.seats.find(s => s.role === 'host')

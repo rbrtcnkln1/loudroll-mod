@@ -33,6 +33,7 @@ export const HOME_STARTS: readonly { cmd: string; what: string }[] = [
 
 export const HOME_FRIENDS: readonly { cmd: string; what: string }[] = [
   { cmd: '/loudroll-table-host', what: 'open your table, get an invite link' },
+  { cmd: '/loudroll-build', what: 'run it yourself, with Claude helping' },
 ]
 
 export const HOME_KEYS: readonly { cmd: string; what: string }[] = [

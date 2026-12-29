@@ -2,7 +2,7 @@
 
 Be the Game Master, and let Claude help you build the world, the story, and the heroes and villains. Or let Claude run the game, so everyone gets to play.
 
-In Claude Code you choose who runs the game. When Claude is the Game Master it runs the story, a little 8-bit pixel world acts it out above your prompt, and your friends can join from a link on their phone. Solo play needs nothing but Claude Code. When you are the Game Master, Claude drafts what you ask for and your players see only what you approve: see "You run it, Claude helps" below.
+In Claude Code you choose who runs the game. When Claude is the Game Master it runs the story, a little 8-bit pixel world acts it out above your prompt, and your friends can join from a link in their browser, on a computer or a phone. Solo play needs nothing but Claude Code. When you are the Game Master, Claude drafts what you ask for and your players see only what you approve: see "You run it, Claude helps" below.
 
 ## Install
 
@@ -97,7 +97,7 @@ Sound is on at a low volume and plays only while a game runs: dice, hits, doors,
 
 **The game feels slow.** `/loudroll-perf` shows where the last few turns spent their time.
 
-**A friend's phone looks stuck.** Ask them to reload the page. They keep their seat. Still stuck? `/loudroll-table-invite` and send the link again.
+**A friend looks stuck.** Ask them to reload the page. They keep their seat. Still stuck? `/loudroll-table-invite` and send the link again.
 
 **Something else.** Type `/loudroll-feedback`, or open an issue on this repo.
 

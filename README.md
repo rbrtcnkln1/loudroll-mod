@@ -2,7 +2,7 @@
 
 ![A pixel party of four heroes faces a goblin on a night street while a fireball flies](https://loudroll.com/links/stage.gif)
 
-**Game night in a little 8-bit pixel world.** Be the Game Master, and let Claude help you build the world, the story, and the heroes and villains. Or let Claude run the game, so everyone gets to play. Your friends join from one link on their phone. They need nothing to install.
+**Game night in a little 8-bit pixel world.** Be the Game Master, and let Claude help you build the world, the story, and the heroes and villains. Or let Claude run the game, so everyone gets to play. Your friends join from one link in their browser, on a computer or a phone. They need nothing to install.
 
 With this plugin in Claude Code you choose. Claude is the Game Master: an AI tells the story, and it can make mistakes. Or you are the Game Master: type `/loudroll-build`, pick "I run it, Claude helps", and Claude drafts what you ask for while your players see only what you approve.
 
@@ -52,11 +52,11 @@ The pixel world opens above your prompt and the Game Master sets the scene. Say 
 ## Bring your friends
 
 1. Type `/loudroll-table-host`. You get an invite link (it is also copied for you).
-2. Send the link to your friends. They open it on a phone, pick a name and a hero, and wait.
+2. Send the link to your friends. They open it in a browser, pick a name and a hero, and wait.
 3. Let each one in with `/loudroll-table-admit NAME`.
 4. When everyone is in, run `/loudroll-table-round` once to open the first round. After that the game runs itself: each round plays when your friends have said what they do, and the next one opens when the Game Master has answered. The server rolls every die, so nobody can fudge a result.
 
-Any player can tap the X-card to pause the table. The full walkthrough, including what to do when a phone looks stuck, is in [docs/guides/host-with-friends.md](docs/guides/host-with-friends.md). Every command is listed in [docs/commands.md](docs/commands.md), or type `/loudroll-help`.
+Any player can tap the X-card to pause the table. The full walkthrough, including what to do when a friend looks stuck, is in [docs/guides/host-with-friends.md](docs/guides/host-with-friends.md). Every command is listed in [docs/commands.md](docs/commands.md), or type `/loudroll-help`.
 
 ## Get help
 

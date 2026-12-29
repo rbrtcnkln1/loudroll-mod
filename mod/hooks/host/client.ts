@@ -10,7 +10,7 @@ export const PROTO = '1'
 export type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; ok: boolean; text: string }>
 
 /** `look` is the character the player built (#355): untrusted until clamped (character.ts paneLooks). */
-export type Seat = { seat: number; role: 'host' | 'player'; name: string; status: 'pending' | 'active' | 'kicked'; lastSeen?: number; /** The relay's presence: a live socket, or seen in the last 45 s (absent on an older relay: count as here). */ online?: boolean; look?: unknown; /** A mystery detective's voice and quirks, as the player wrote them (#420): untrusted. */ style?: string }
+export type Seat = { seat: number; role: 'host' | 'player'; name: string; status: 'pending' | 'active' | 'kicked'; lastSeen?: number; /** The relay's presence: a live socket, or seen in the last 45 s (absent on an older relay: count as here). */ online?: boolean; look?: unknown; /** The class picked on the join page. */ hero?: string | null; spectator?: boolean; /** A mystery detective's voice and quirks, as the player wrote them (#420): untrusted. */ style?: string }
 export type RelayAction = { id: number; seat: number; name: string; roundId: number; text: string; ts: number }
 export type RelayRound = { id: number; open: boolean; openedAt: number; deadline: number | null; autoResolve?: boolean; autoResolved?: boolean }
 /** A roll made by the host's own fair dice, logged on the relay so players see it and patches can cite it. */

@@ -1,81 +1,87 @@
-# Host a game with friends
+# Game night: let Claude run it
 
-You run the game on your computer. Your friends just open a link.
+Claude tells the story, and your friends play in their browser. Claude is an AI, so it can make mistakes. Loudroll is for adults (18 and up).
 
-## What your friends need
+Be the Game Master with Claude's help, or let Claude run the game. This guide is the second way. In Claude Code you choose: you are the Game Master and Claude helps while you play, or Claude is the Game Master. Want to tell the story yourself? Read [you run it, Claude helps](you-run-it.md).
 
-Only the invite link, on a phone or a laptop. Nothing to install. They open the link, pick or describe a hero, and ask to join. You let them in.
+## Set up once
 
-## What you need
+Only you do this, on a computer, with a paid Claude plan. Your friends only need a browser, on a computer or a phone. **Claude Code** is Anthropic's app that runs Claude on your computer, and Loudroll is an add-on for it. Pick one way.
 
-Claude Code, a paid Claude plan, and Loudroll installed in it: in Claude Code type `/plugin install loudroll --marketplace rbrtcnkln1/loudroll-mod`, answer `y`, then `/reload-plugins`. New to Claude Code? Start at [Before you start](https://loudroll.com/docs#start). The Game Master runs on your own Claude plan.
+### With the Claude desktop app
 
-Be the Game Master with Claude's help, or let Claude run the game. This guide is the second way. In Claude Code you choose: you are the Game Master and Claude helps while you play, or Claude is the Game Master. To run it yourself, type `/loudroll-build` and pick "I run it, Claude helps": your Game Master screen opens in your browser with the invite link on it ([the steps](https://loudroll.com/docs#host-you-claude)).
+1. [Install the Claude desktop app](https://claude.com/download) and sign in.
+2. Open the **Code** tab and choose an empty folder.
+3. Paste this into the chat and press Enter. When Claude asks to run a command, allow it.
 
-## Steps
+```
+Install the Loudroll mod for Claude Code: run `claude plugin marketplace add rbrtcnkln1/loudroll-mod` and `claude plugin install loudroll@loudroll`. When it's done, tell me to run `/reload-plugins` and then `/loudroll`.
+```
 
-1. Start a game: `/loudroll-start adventure` (or any game below).
-2. Open your table: `/loudroll-table-host`. The invite link is copied and shown in the pane.
-3. Send the link to your friends. Lost it? `/loudroll-table-invite` copies it again.
-4. When a friend asks to join, let them in: `/loudroll-table-admit Ana` (a name, the start of a name, or a seat number).
-5. When everyone is in, open the first round: `/loudroll-table-round`. From then on the game runs itself: each round plays as soon as every friend who is still connected has said what they do (or tapped Ready), and the next round opens when the Game Master has answered. You do not need to type anything.
-6. Need to remove someone: `/loudroll-table-kick Ana`. Throw away a queued move: `/loudroll-table-drop Ana`.
-7. Want to set the scene? `/loudroll-table-world A floating night market on a sleeping whale.`
+4. Type `/reload-plugins` and press Enter.
 
-While it runs:
+### In a terminal (a window you type commands into)
 
-- Someone slow? After 30 seconds you get one quiet line naming them. `/loudroll-table-round` plays the round now without them; otherwise it plays by itself after 2 minutes (`/loudroll-table-round 90` sets that wait).
-- A phone that closed or lost its connection does not hold up the table.
-- Want to run the rounds yourself? `/loudroll-table-auto off` (and `/loudroll-table-auto on` to go back).
+1. [Install Claude Code](https://code.claude.com/docs/en/terminal-guide).
+2. Type `mkdir loudroll` and press Enter. This makes an empty folder for game night.
+3. Type `cd loudroll` and press Enter.
+4. Type `claude` and press Enter. Sign in, and say yes when it asks if you trust the folder.
+5. Type `/plugin install loudroll --marketplace rbrtcnkln1/loudroll-mod`, then answer `y`. If it asks where to install, pick the first choice (user).
+6. Type `/reload-plugins`.
 
-While a table is live, only the game tools run, so a player's text cannot make Claude do anything else.
+**Check:** type `/loudroll`. You should see the Loudroll start screen with a list of games.
 
-## What it costs you
+## Play
 
-Every Game Master answer runs on your own Claude plan, so the table never spends a turn nobody asked for:
+Type each command where you type to Claude, then press Enter.
 
-- No answer without at least one new move. A round nobody acts in stays open and costs nothing.
-- The table waits, and tells you why in one line, while you are typing in Claude Code, while you have asked Claude for something else in the same chat, or when your plan has hit its usage limit. It carries on by itself afterwards.
-- An X-card or a pause stops everything until you run `/loudroll-table-unpause`, which takes effect for everyone at once.
-- The Game Master's answer goes to the phones only. It does not start a turn in your chat; you see one line, such as "Loudroll: round 3 answered at the table."
+1. Type `/loudroll-start adventure`. You should see a small pixel picture and the start of a story.
+2. Type `/loudroll-table-host`. You should see that the invite link is copied.
+3. Send the link to your friends in a text or group chat, with [the guide for friends](invited.md). In their browser they see this:
 
-## Games you can host
-
-`adventure`, `lamplight` (bedtime story, no dice), `mystery`, `tuckaway`, `cozy-village`, `haunted-house`, and game packs you build yourself (`--pack <file.json>`, `--campaign <name>`). Start any of them with `/loudroll-start <game>`, then `/loudroll-table-host`.
-
-## How many players
+![A friend's screen: a name, four heroes, the 18 or older tick box, and the Join button marked](https://loudroll.com/guides/img/join.webp "375x812")
 
 <!-- paywall:pre -->
+**Want to play too?** Open the same link in your browser and join like a friend. Your own hero on the computer is played by Claude.
+<!-- /paywall:pre -->
+<!-- paywall:live -->
+**Your own hero** travels with the party, and Claude plays it.
+<!-- /paywall:live -->
+
+4. When you see that a friend asked to join, type `/loudroll-table-admit` and their name, for example `/loudroll-table-admit Pip`.
+5. When everyone is in, type `/loudroll-table-round`. Each friend now sees **Your move**:
+
+![A friend's turn: the story, four ideas to tap, and the Act button marked](https://loudroll.com/guides/img/turn.webp "375x812")
+
+That is all. After each turn Claude tells what happened and the next turn opens by itself.
+
+**To finish**, type `/loudroll-end`. It saves the game and every friend sees the end screen.
+
+## If something sticks
+
+- **`/loudroll-table-host` shows a code and a web address:** open the address, sign in, type the code, then run the command again. You only do this once.
+- **`/loudroll` is not recognised:** type `/reload-plugins`. Claude Code must be version 2.1.293 or newer: in a terminal, `claude update`.
+- **Lost the link:** `/loudroll-table-invite` copies it again.
+- **A friend looks stuck:** they reload the page. The player keeps their place.
+- **The story is not moving:** type `/loudroll-table-retry`. Keep Claude Code open and your computer awake.
+- **Someone is slow:** the turn plays without them after 2 minutes. `/loudroll-table-round` plays it now.
+- **Someone tapped the red X:** the game is paused. Talk it through, then type `/loudroll-table-unpause`.
+- **Every other command:** `/loudroll-help`.
+
+## Cost and limits
+
+Below, the *host* is you, a *table* is your game, a *seat* is a player's place, and a *round* is one turn.
+
+Everyone gets 3 games free, host or player, no card needed. After that, a Table Pass is $5 a month or $40 a year. [Pricing](https://loudroll.com/pricing) has the details.
+<!-- paywall:pre -->
+Payments are not open yet, so nobody pays today and nothing is blocked, however many games you play.
+
 Up to 4 friends can join a table today; your own hero does not take a seat. Once payments open, your free games and a Table Pass seat up to 8.
 <!-- /paywall:pre -->
 <!-- paywall:live -->
+Friends sign in with an email code on the invite page, about 30 seconds, and keep their own count. A game counts once someone has played about 30 minutes or 5 rounds with someone else at the table.
+
 Up to 8 friends can join a table during your free games or with a Table Pass; your own hero does not take a seat.
 <!-- /paywall:live -->
 
-The hero you picked on your own screen is played by the Game Master, so it needs no seat. If the table is full, the next friend is told so and that the host can make room (`/loudroll-table-kick <name>`).
-
-## Free games and the Table Pass
-
-Everyone gets 3 games free, host or player, no card needed. After that, a Table Pass is $5 a month or $40 a year.
-<!-- paywall:pre -->
-Payments are not open yet, so nobody pays today and nothing is blocked, however many games you play.
-<!-- /paywall:pre -->
-<!-- paywall:live -->
-Friends sign in with an email code on the invite page, about 30 seconds, and keep their own count. A game counts once someone has played about 30 minutes or 5 rounds with someone else at the table.
-<!-- /paywall:live -->
-
-An online table is kept for 30 days after its last game, for everyone, with or without a Table Pass. After that it is deleted.
-
-## If a phone looks stuck
-
-- Ask the player to reload the page. They stay in their seat.
-- If the pane says the table is waiting, run `/loudroll-table-retry` to wake the Game Master.
-- If the table is paused after an X-card, talk it through, then run `/loudroll-table-unpause`.
-- Still stuck: `/loudroll-table-invite` and have them open the link fresh.
-- Someone tapped the X-card, or you need to stop right now: `/loudroll-x` pauses the scene for everyone.
-
-## Ending the game
-
-Run `/loudroll-end`. It saves the game, ends the session on the relay, and every phone shows the end screen. Use `/loudroll-table-unhost` instead if you want to keep playing alone; that stops hosting and keeps the game saved on your computer. Pick the game back up later with `/loudroll-resume`.
-
-Type `/loudroll` in Claude Code any time to see what you can do next.
+An online table is kept for 30 days after its last game, for everyone, with or without a Table Pass. After that it is deleted. Claude's answers use your own Claude plan.

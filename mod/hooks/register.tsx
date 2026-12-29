@@ -57,7 +57,7 @@ import type { Draft, Out as CampaignOut } from './build'
 import { buildCallOf } from './build'
 import { SKETCH_FRAME_MS, placesSvg, stripLine, stripSvg, workingSvg } from './buildview'
 import { BUILD_COMMAND, CAMPAIGN_TOOL, CAMPAIGN_TOOL_SPEC, buildCommand, readCampaign, serveCampaign } from './build'
-import { CHARACTER_TOOL, CHARACTER_TOOL_SPEC, CHARACTER_WORDS_TOOL_SPEC, characterCommand, loadCharacterLook, lookLine, paneLooks, serveCharacter } from './character'
+import { CHARACTER_TOOL, CHARACTER_TOOL_SPEC, CHARACTER_WORDS_TOOL_SPEC, characterCommand, loadCharacterLook, lookLine, paneLooks, paneWaiting, serveCharacter } from './character'
 import type { CharacterStore } from './character'
 import type { CharacterLook } from './vendor.js'
 import type { PackIO } from './create'
@@ -1264,6 +1264,12 @@ function deliverOut($: EngineInterface, out: CommandOut): void {
 }
 
 /** `rounds`: a story table whose rounds the automatic flow runs (#638); an island or a mystery has none of that. */
+/** Friends are in and no round was ever opened in a game Claude runs: what the host types next. An island opens its own rounds. */
+const NEXT_STEP = 'Everyone in? Type /loudroll-table-round to start.'
+function awaitingFirstRound(h: HostState | null, w: TabletopWorld | null | undefined): boolean {
+  return !!h && !h.ended && !h.round && !h.mystery?.log.length && !autoOf(h).started && !isIsland(w) && h.seats.some(p => p.role === 'player' && p.status === 'active')
+}
+
 function hostLines(h: HostState | null, gm: GmState | null, now: number, rounds = true): string[] {
   if (!h) return []
   const out: string[] = []
@@ -2105,7 +2111,7 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
   return {
     text: [
       `Hosting "${w.title}" on ${h.state.relay}. Up to ${h.state.maxSeats} friends can join; your own hero does not take a seat. Tools outside the game are locked while the table is live.`,
-      copied ? 'The invite link is copied and shown in the pane.' : 'The invite link is in the pane.',
+      copied ? 'The invite link is copied and shown in the side panel.' : 'The invite link is in the side panel.',
       isIsland(w) ? 'Players who join wait for you: /loudroll-table-admit <name>. On an island a round is always open: friends just type, and the Game Master answers each thing as it arrives.'
         : mystery ? 'Friends join as detectives and wait for you: /loudroll-table-admit <name>. When everyone is in, /loudroll-table-round opens the case (late joiners can watch but not investigate).'
         : `Players who join wait for you: /loudroll-table-admit <name>. Then /loudroll-table-round opens the first round; after that the rounds run themselves (/loudroll-table-auto off to run them yourself).${w.brief ? '' : ' Tell the Game Master your world first: /loudroll-table-world <a few sentences>.'}`,
@@ -2348,7 +2354,7 @@ export function campaignOf(w: TabletopWorld | null | undefined): Campaign | null
   return campaigns.get(w.campaign.json) ?? null
 }
 
-const TELL_HOST_INVITE = 'Tell the host, in plain words: the invite link is in the pane (and copied, if the line above says so); they send it to their friends, who open it on loudroll.com, pick a hero and ask to join. The host lets each one in with /loudroll-table-admit <name>, then /loudroll-table-round starts play. Do not repeat or guess the link.'
+const TELL_HOST_INVITE = 'Tell the host, in plain words: the invite link is in the side panel (and copied, if the line above says so); they send it to their friends, who open it on loudroll.com, pick a hero and ask to join. The host lets each one in with /loudroll-table-admit <name>, then /loudroll-table-round starts play. Do not repeat or guess the link.'
 const withCampaign = <T,>(w: TabletopWorld | null | undefined, f: (c: Campaign) => T): T | null => { const c = campaignOf(w); return c ? f(c) : null }
 
 /** A host pass from the linked loudroll.com account for a table a person runs (#485 U7): 'new' for a new table, or a table's id for its next sitting. */
@@ -2952,7 +2958,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
         $.ui.invalidate('ui.render')
         return { text: t }
       }
-      if (word === 'invite') return { text: (await copyInvite($, h.state.inviteUrl)) ? 'Invite link copied (it is also in the pane).' : 'The invite link is in the pane.' }
+      if (word === 'invite') return { text: (await copyInvite($, h.state.inviteUrl)) ? 'Invite link copied (it is also in the side panel).' : 'The invite link is in the side panel.' }
       if (word === 'drop') { const t = h.drop(arg); await saveHost($); $.ui.invalidate('ui.render'); return { text: t } }
       if (word === 'round') {
         const w = await getWorld($)
@@ -2978,7 +2984,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
       const t = await hostOp(() => (word === 'admit' ? h.admit(arg) : h.kick(arg)))
       await saveHost($)
       $.ui.invalidate('ui.render')
-      return { text: t }
+      return { text: word === 'admit' && awaitingFirstRound(h.state, await getWorld($)) ? `${t}\n${NEXT_STEP}` : t }
     } catch (e) {
       return { text: `Relay said no: ${e instanceof RelayError ? e.code : String((e as Error)?.message ?? e)}` }
     }
@@ -3667,6 +3673,8 @@ export const register: Register = on => {
       if (!w || !w.active) return next(e)
       if ((await read($, hudRef)) === false) return next(e)
       const model = buildHud(w)
+      // Friends are in and nothing has started: the band says what to type.
+      const nextStep = awaitingFirstRound(await hostSnapshot($), w)
       if (!model.cells.length) return next(e)
       const meter = usageHudText(usage)
       if (meter) model.cells.push({ kind: 'text', label: 'Usage', text: meter, tone: 'plain', breakBefore: true })
@@ -3680,6 +3688,7 @@ export const register: Register = on => {
         if (issues.length) void obsReport($, w, issues)
         return (
           <Box flexDirection="column">
+            {nextStep ? <Text key="next" bold color="yellow" wrap="wrap">{NEXT_STEP}</Text> : null}
             {t.rows.map((r, i) => (
               <Text key={`h${i}`}>
                 {r.map((sg, j) => (
@@ -3694,7 +3703,10 @@ export const register: Register = on => {
       const v = svgHud(model, Math.min(900, columns * 7.6), rowsAllowed, packStyleOf(w))
       const issues = detectHudOverflow({ surface: e.surface, columns, rows: v.rows, cells: model.cells.length, dropped: v.dropped, truncated: v.truncated })
       if (issues.length) void obsReport($, w, issues)
-      return <Svg source={v.svg} alt={hudAlt(model)} width={v.width} height={v.height} />
+      const art = <Svg source={v.svg} alt={hudAlt(model)} width={v.width} height={v.height} />
+      if (!nextStep) return art
+      const { Box, Text } = $.ui.resolve(e)
+      return <Box flexDirection="column"><Text bold color="yellow" wrap="wrap">{NEXT_STEP}</Text>{art}</Box>
     } catch (err) {
       obsHookError($, 'ui.render AbovePrompt', err)
       return next(e) // never leave the prompt without its band because the HUD tripped
@@ -3794,7 +3806,7 @@ export const register: Register = on => {
       const looks = !stored ? {} : { ...worldCastLooks(w), ...(w.entities.some(x => x.kind === 'hero') ? paneLooks(w, { ...(hs ? { seats: hs.seats } : {}), mine: await savedLook($) }) : {}) }
       // How far the clock is into the next tick: the frame slides bodies between their last two tiles (#382).
       const sub = stalled ? 1 : Math.min(1, Math.max(0, (gateClock.now() - lastStep) / TICK_MS))
-      const f = frameOf(sim, w, looks, sub)
+      const f = frameOf(sim, w, looks, sub, [], stored ? paneWaiting(w, hs?.seats) : [])
       if (light) {
         return (
           <Box flexDirection="column">
