@@ -10,7 +10,7 @@
 // from ./vendor.js plus a tiny store handle register.tsx passes in; no network, no files.
 
 import {
-  CHAR_SPRITES, LOOK_ACCS, LOOK_LIMITS, LOOK_PETS, LOOK_SCHEMA, accLabel, addParts, isBuiltLook, isIsland, checkLookDraft, drawnSummary, gapLines, heroLooks, lookFixPrompt, lookPrompt, parseLook, serializeLook, validateLook, waitingSeats, wornKind,
+  CHAR_SPRITES, LOOK_ACCS, LOOK_LIMITS, LOOK_PETS, LOOK_SCHEMA, accLabel, addParts, asSeatLook, isBuiltLook, isIsland, checkLookDraft, drawnSummary, gapLines, heroLooks, lookFixPrompt, lookPrompt, parseLook, serializeLook, validateLook, waitingSeats, wornKind,
 } from './vendor.js'
 import type { CharacterLook, Looks, SeatLook, TabletopWorld } from './vendor.js'
 import type { Seat } from './host/client'
@@ -79,8 +79,7 @@ export async function loadCharacterLook(store: CharacterStore): Promise<Characte
 
 /** The seated players as the board dresses them: what each built or picked, nothing guessed. */
 const seatLooks = (seats: readonly Seat[]): SeatLook[] => seats.filter(s => s.role === 'player' && s.status === 'active' && !s.spectator).map(s => {
-  const look = clampLook(s.look)
-  return { seat: s.seat, name: s.name, ...(look ? { look } : {}), ...(s.hero ? { hero: s.hero } : {}) }
+  return asSeatLook({ ...s, look: clampLook(s.look) })
 })
 
 /** Seated players with no hero on the board yet, drawn along the pane's bottom edge (a mystery draws its own suspects). */
@@ -89,7 +88,7 @@ export const paneWaiting = (world: TabletopWorld, seats: readonly Seat[] | undef
 
 /**
  * Which heroes the pane draws as a player's own character (#355). Hosting: every seated player's look from
- * the relay plus the host's own saved character, on their hero (`p<seat>`, else the hero with their name).
+ * the relay plus the host's own saved character, on their hero: the one the relay says, by the rule every browser uses too (packages/render `seatHeroes`).
  * Solo: the saved character, on the hero named after it, else on the only hero there is. Never on a Tuckaway island.
  */
 export function paneLooks(world: TabletopWorld, o: { seats?: readonly Seat[]; mine?: CharacterLook | null }): Looks {

@@ -45,7 +45,7 @@ export const gmPane = (): ReturnType<typeof gmLines> | null => (live ? gmLines(l
  * Opens the Game Master screen in the host's browser. Only from an app the person is sitting at: never over SSH, never
  * headless, never with LOUDROLL_NO_OPEN set. The link carries a one-time code, not a key.
  */
-async function openBrowser(io: LiveIo, link: string): Promise<boolean> {
+export async function openBrowser(io: Pick<LiveIo, 'surface' | 'mayOpen' | 'run'>, link: string): Promise<boolean> {
   if (!io.surface || io.surface === 'mobile' || !(await io.mayOpen())) return false
   try {
     const os = await io.run(['uname', '-s'], 3000).then(r => r.stdout.trim(), () => 'Windows')

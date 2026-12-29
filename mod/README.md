@@ -50,8 +50,9 @@ Your Claude Code is the only Game Master. Friends need no Claude and no install.
 1. Start a game, then type `/loudroll-table-host`. The invite link is copied and shown in the pane.
 2. Send the link. Friends open it, type a name and ask to join.
 3. Let them in with `/loudroll-table-admit <name>`. Remove someone with `/loudroll-table-kick <name>`.
-4. `/loudroll-table-round` opens the first round. Everyone says what they do. From then on the rounds run by themselves: a round plays as soon as every connected friend has acted or tapped Ready, and the next one opens when the Game Master has answered. Someone slow? `/loudroll-table-round` plays the round now, or it plays by itself after 2 minutes. Prefer to run every round yourself? `/loudroll-table-auto off`.
-5. `/loudroll-table-unhost` stops hosting. Your online table stays saved for 30 days after its last game. `/loudroll-end` stops it too.
+4. Want to play too? `/loudroll-table-hero` opens your own hero in your browser, and you play there like your friends do. Claude, an AI, tells the story. Until you open it, Claude plays your hero.
+5. `/loudroll-table-round` opens the first round. Everyone says what they do. From then on the rounds run by themselves: a round plays as soon as every connected friend has acted or tapped Ready, and the next one opens when the Game Master has answered. Someone slow? `/loudroll-table-round` plays the round now, or it plays by itself after 2 minutes. If nobody has moved by then, it waits for the first move, and that gives the others 45 seconds to 2 minutes more, so they can finish reading. Prefer to run every round yourself? `/loudroll-table-auto off`.
+6. `/loudroll-table-unhost` stops hosting. Your online table stays saved for 30 days after its last game. `/loudroll-end` stops it too.
 
 If the pane says the table is waiting, `/loudroll-table-retry` wakes the Game Master. If a player taps Pause (the red X), the table pauses until you run `/loudroll-table-unpause`; the round's timer waits too.
 
@@ -124,7 +125,7 @@ For the curious.
 - **The Game Master is Claude.** In a solo game it is your own session. The plugin adds a system prompt, three game tools (`loudroll_world` patches the world, `loudroll_roll` rolls fair dice from `crypto.getRandomValues`, `loudroll_look` reads the world) and the pane. Dice come from the plugin, never from the model.
 - **The world is plain data.** Scene, heroes, props and hit points are a JSON world that every change patches. A bad patch is rejected with the reason, so the story cannot break the board.
 - **The pane** is drawn from that world as SVG at a steady clock. The website draws the same world with the same code.
-- **The plugin is self-contained.** The shared rules and drawing code are bundled into `hooks/vendor.js`, and `types/index.d.ts` is generated alongside it. Neither is edited by hand.
+- **The plugin is self-contained.** The shared rules, drawing code and game logic are bundled into `hooks/world/vendor.js`, `hooks/render/vendor.js` and `hooks/vendor.js` (plus smaller ones for a few features), and `types/index.d.ts` is generated alongside them. None is edited by hand.
 - **Hosting** talks to a relay over HTTPS: it polls seats and actions, sends a heartbeat, and pushes each world patch and the story in order.
 - **Lean game session.** `/loudroll-lean` (on by default) keeps your other tools and your CLAUDE.md out of the game session, so each turn costs less of your plan. `/loudroll-lean off` brings them back.
 

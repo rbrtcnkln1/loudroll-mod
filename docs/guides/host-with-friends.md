@@ -41,12 +41,7 @@ Type each command where you type to Claude, then press Enter.
 
 ![A friend's screen: a name, four heroes, the 18 or older tick box, and the Join button marked](https://loudroll.com/guides/img/join.webp "375x812")
 
-<!-- paywall:pre -->
-**Want to play too?** Open the same link in your browser and join like a friend. Your own hero on the computer is played by Claude.
-<!-- /paywall:pre -->
-<!-- paywall:live -->
-**Your own hero** travels with the party, and Claude plays it.
-<!-- /paywall:live -->
+**Want to play too?** Type `/loudroll-table-hero`. Your browser opens with your own hero, and you play there like your friends do. Until you do, Claude plays your hero. The first time, tick that you are 18 or older. Done playing? `/loudroll-table-hero off` gives your hero back to Claude.
 
 4. When you see that a friend asked to join, type `/loudroll-table-admit` and their name, for example `/loudroll-table-admit Pip`.
 5. When everyone is in, type `/loudroll-table-round`. Each friend now sees **Your move**:
@@ -62,9 +57,12 @@ That is all. After each turn Claude tells what happened and the next turn opens 
 - **`/loudroll-table-host` shows a code and a web address:** open the address, sign in, type the code, then run the command again. You only do this once.
 - **`/loudroll` is not recognised:** type `/reload-plugins`. Claude Code must be version 2.1.293 or newer: in a terminal, `claude update`.
 - **Lost the link:** `/loudroll-table-invite` copies it again.
+- **You closed your own hero's page:** type `/loudroll-table-hero` again.
+- **It offered you a friend's hero:** type `/loudroll-table-hero off`, then `/loudroll-table-hero` and your own hero's name.
+- **Your hero's page says to open Claude Code first:** Claude Code was closed or your computer slept. Open it and the game carries on.
 - **A friend looks stuck:** they reload the page. The player keeps their place.
 - **The story is not moving:** type `/loudroll-table-retry`. Keep Claude Code open and your computer awake.
-- **Someone is slow:** the turn plays without them after 2 minutes. `/loudroll-table-round` plays it now.
+- **Someone is slow:** the turn plays without them after 2 minutes. If nobody has moved by then, it waits for the first move, and that move gives the others a little longer (45 seconds to 2 minutes), so they can finish reading. `/loudroll-table-round` plays the turn now.
 - **Someone pressed the red Pause button:** the game is paused. Talk it through, then type `/loudroll-table-unpause`.
 - **Every other command:** `/loudroll-help`.
 

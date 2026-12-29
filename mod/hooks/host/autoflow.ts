@@ -37,10 +37,14 @@ export const SLOW_AFTER_MS = 30_000
 /** The default wait for a slow friend: after this the round is played with the actions in (the relay caps a timer at 600 s). */
 export const AUTO_ROUND_SECONDS = 120
 /**
- * A round that ran out with no move gives the others this long after the first one. The relay moves its own timer by the same
- * (relay/src/campaign.ts LATE_MOVE_MS), which is what the phones count down; this holds it against a relay that does not.
+ * A round that ran out with no move gives the others this long after the first one, and never less than it takes to read the
+ * round's telling. The relay moves its own timer by the same (@loudroll/protocol lateMoveMs; this is the mod's copy, pinned by
+ * scripts/late-move-rule.test.ts), which is what the phones count down; this holds it against a relay that does not.
  */
 export const LATE_MOVE_MS = 45_000
+export const LATE_MOVE_MAX_MS = 120_000
+export const lateMoveMs = (words: number): number => Math.min(LATE_MOVE_MAX_MS, Math.max(LATE_MOVE_MS, (Math.ceil((words * 60) / 200) + 20) * 1000))
+export const wordsIn = (text: string): number => text.split(/\s+/).filter(Boolean).length
 /** A draft the host has not touched for this long is not typing (they walked away mid-sentence): it no longer holds the table. */
 export const TYPING_HOLD_MS = 15_000
 /** A hold shorter than this is not worth a line to the host (a quick keystroke, a short turn). */
@@ -71,6 +75,8 @@ export type AutoInput = {
   now: number
   round: RelayRound | null
   buffered: RoundAction[]
+  /** Words of this round's telling, for the short clock. Left out: not known (a table just taken over), so 45 s. */
+  tellingWords?: number
   /** Admitted players (status active), with the relay's `online`. */
   players: Seat[]
   /** Seats that marked ready this round (the relay's ready lights). */
@@ -110,11 +116,11 @@ function holdFor(s: HostSession, turn: boolean): string | null {
   return null
 }
 
-/** When the round's time is up. Every move came after the relay's timer: the others get LATE_MOVE_MS from the first one. */
-function endsAt(a: AutoState, r: RelayRound, buffered: RoundAction[]): number | null {
+/** When the round's time is up. Every move came after the relay's timer: the others get `lateMoveMs` from the first one. */
+function endsAt(a: AutoState, r: RelayRound, buffered: RoundAction[], tellingWords = 0): number | null {
   if (r.deadline === null) return null
   const late = buffered.every(b => b.ts !== undefined && b.ts >= r.deadline!)
-  return late && a.firstAct?.round === r.id ? Math.max(r.deadline, a.firstAct.at + LATE_MOVE_MS) : r.deadline
+  return late && a.firstAct?.round === r.id ? Math.max(r.deadline, a.firstAct.at + lateMoveMs(tellingWords)) : r.deadline
 }
 
 /**
@@ -129,7 +135,7 @@ export function autoStep(a: AutoState, inp: AutoInput): AutoStep {
     const waiting = waitingOn(inp)
     // Nobody acted: nothing to answer. A run-out timer or an all-ready table leaves it open (or, all ready, rolls it over).
     if (!inp.buffered.length) return inp.closedByRelay && !inp.session.limited ? { do: 'skip' } : { do: 'none', hold: null }
-    const end = endsAt(a, r, inp.buffered)
+    const end = endsAt(a, r, inp.buffered, inp.tellingWords)
     const due = waiting.length === 0 || inp.closedByRelay || (end !== null && inp.now >= end)
     if (due) {
       const hold = holdFor(inp.session, true)

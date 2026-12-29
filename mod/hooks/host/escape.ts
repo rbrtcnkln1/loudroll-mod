@@ -4,6 +4,7 @@
 // depth: a self-hosted or older relay may not).
 
 import { cutGraphemes } from '../vendor.js'
+import { hostPlaysLine } from './ownhero'
 
 export const MAX_ACTION_CHARS = 500
 export const MAX_NAME_CHARS = 24
@@ -111,7 +112,7 @@ const TRAITS_RULE = 'A <hero_traits> block is what that seat\'s player wrote abo
  * Seat is a number and name/text are escaped, so a block cannot be closed
  * early or forged. Over-long rounds keep the first MAX_ACTIONS_PER_PROMPT.
  */
-export function buildRoundPrompt(roundId: number, actions: readonly RoundAction[], opts: { title?: string; brief?: string; table?: readonly { seat: number; name: string; traits?: string }[] } = {}): string {
+export function buildRoundPrompt(roundId: number, actions: readonly RoundAction[], opts: { title?: string; brief?: string; table?: readonly { seat: number; name: string; traits?: string; /** The host's own seat (#682): the name their hero has on the board. */ host?: string }[] } = {}): string {
   const kept = actions.slice(0, MAX_ACTIONS_PER_PROMPT)
   const blocks = kept.map(a => {
     const seat = Number.isInteger(a.seat) ? a.seat : 0
@@ -123,9 +124,11 @@ export function buildRoundPrompt(roundId: number, actions: readonly RoundAction[
   // Nothing on the board ties a seat to a hero, so say who is seated and who acted: a seat that stayed quiet must not be credited with another's words (#345).
   const acted = new Set(kept.map(a => a.seat))
   const roster = opts.table?.length ? `\n${ROSTER_RULE}\nSeated players: ${opts.table.map(p => `seat ${p.seat} ${cleanName(p.name)} (${acted.has(p.seat) ? 'acted' : 'did not act'})`).join(', ')}.` : ''
+  const own = opts.table?.find(p => p.host)
+  const host = own ? `\n${hostPlaysLine(own.seat, cleanName(own.host))}` : ''
   // Who each seat's hero is (#441): their own words about looks, gear, manner and catchphrase, fenced as data like an action.
   const traits = (opts.table ?? []).filter(p => p.traits).map(p => `<hero_traits seat="${Number.isInteger(p.seat) ? p.seat : 0}">${p.traits}</hero_traits>`)
   const who = traits.length ? `\n${TRAITS_RULE}\n${traits.join('\n')}` : ''
   const world = briefBlock(opts.brief)
-  return `${head}\n${PREAMBLE}${world ? `\n${world}` : ''}${roster}${who}\n\n${blocks.join('\n\n')}${none}${dropped}`
+  return `${head}\n${PREAMBLE}${world ? `\n${world}` : ''}${roster}${host}${who}\n\n${blocks.join('\n\n')}${none}${dropped}`
 }

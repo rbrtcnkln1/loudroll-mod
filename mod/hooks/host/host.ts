@@ -12,7 +12,7 @@ import type { Fetch, HostEvent, ReadyInfo, RelayRound, RollRecord, Seat } from '
 import type { Hand } from './handover'
 import type { TabletopPatch, TabletopRoll, TabletopWorld } from '../../types'
 import type { MysteryTableState } from '../hostmystery'
-import type { AutoState } from './autoflow'
+import { wordsIn, type AutoState } from './autoflow'
 import { claimsOutcome, wirePatch } from '../vendor.js'
 
 export const POLL_MS = 2000
@@ -32,6 +32,10 @@ export type Outgoing = { key: string; events: HostEvent[]; worldSeq?: number }
 export type HostState = {
   /** The friends have been sent a story: what the host was told, or the Game Master's opening (../story). */
   told?: boolean
+  /** The relay can seat the host at this table (#682): "Play your hero" is offered. */
+  canPlay?: true
+  /** This table was handed to this host, who was a player: they keep that seat and are offered no second one. */
+  tookOver?: true
   v: 1
   relay: string
   campaignId: string
@@ -44,6 +48,8 @@ export type HostState = {
   maxSeats: number
   seats: Seat[]
   round: RelayRound | null
+  /** Words told since the last round closed: what friends have to read before they can answer (autoflow lateMoveMs). */
+  tellingWords?: number
   /** Highest relay action id already read. */
   lastActionId: number
   /** Actions of the open round, as the relay sent them. */
@@ -93,6 +99,8 @@ export class Host {
   tierToken?: () => string | undefined
   /** Supplies a fresh host seat pass for each heartbeat on the hosted relay (#485 U7, KTD4): a reopened table needs one per sitting. Unset or undefined = none (a live table is never paused for it). */
   pass?: () => string | undefined
+  /** The hero the host would play, told to the relay with each heartbeat. Unset = not said (this table cannot seat its host). */
+  hostHero?: () => string
   constructor(readonly fetch: Fetch, public state: HostState) {
     // saves from before roll sharing, ready lights and the seat lease lack these fields
     state.holder ||= newHolder()
@@ -119,7 +127,7 @@ export class Host {
     }
     const host = new Host(fetch, state)
     // One Game Master client writes at a time. A relay without the lease route (older self-host) just has no lease.
-    try { await host.client.claimLease(state.holder) } catch { /* optional */ }
+    try { if ((await host.client.claimLease(state.holder)).hostHero) state.canPlay = true } catch { /* optional */ }
     return host
   }
 
@@ -133,11 +141,11 @@ export class Host {
     const state: HostState = {
       v: 1, relay, campaignId, hostToken: got.hostToken, inviteUrl: '', inviteExpires: 0, title: got.title, tier: got.tier, maxSeats: got.maxSeats,
       seats: [], round: null, lastActionId: 0, buffered: [], outbox: [], relaySeq: got.snapshot.seq, worldSeq: got.snapshot.world.seq ?? 0, rejected: 0, errors: 0,
-      nextPollAt: now, lastHeartbeat: 0, lastError: null, ended: null, holder: newHolder(), ready: null, unusedRolls: [], rollCount: 0, paused: got.paused === true, safetySeen: 0,
+      nextPollAt: now, lastHeartbeat: 0, lastError: null, ended: null, holder: newHolder(), ready: null, unusedRolls: [], rollCount: 0, paused: got.paused === true, safetySeen: 0, tookOver: true,
     }
     const host = new Host(fetch, state)
     try { const inv = await host.client.rotateInvite(); state.inviteUrl = inv.inviteUrl; state.inviteExpires = inv.inviteExpires } catch { /* /loudroll-table-invite rotates it later */ }
-    try { await host.client.claimLease(state.holder, true) } catch { /* optional */ }
+    try { if ((await host.client.claimLease(state.holder, true)).hostHero) state.canPlay = true } catch { /* optional */ }
     try { state.seats = (await host.client.seats()).seats } catch { /* the first poll reads them */ }
     const narration = (got.snapshot.recent ?? []).filter(r => r.type === 'narration' && typeof r.body?.text === 'string').map(r => String(r.body.text))
     return { host, world: { ...got.snapshot.world, patches: [], active: true, title: got.title }, narration }
@@ -149,7 +157,7 @@ export class Host {
    * this host can keep watching. Refuses with a plain reason while a round is open. Throws RelayError (a mystery, a solo table
    * or an account table cannot change hands).
    */
-  async offerHandoff(): Promise<{ code: string; expires: number; watchUrl: string | null }> {
+  async offerHandoff(): Promise<{ code: string; expires: number; watchUrl: string | null; heroLeaves?: boolean }> {
     const s = this.state
     if (s.round?.open) throw new Error('A round is open. Resolve it first (/loudroll-table-round), then hand the table over.')
     const offer = await this.client.offerHandoff()
@@ -157,7 +165,7 @@ export class Host {
     if (!s.paused) { await this.client.setPaused(true, 'host handoff'); s.paused = true }
     let watchUrl: string | null = null
     try { watchUrl = (await this.client.mintSpectator()).spectatorUrl } catch { /* the code is what matters */ }
-    return { code: offer.code, expires: offer.expires, watchUrl }
+    return { code: offer.code, expires: offer.expires, watchUrl, heroLeaves: offer.heroLeaves }
   }
   async cancelHandoff(): Promise<void> { await this.client.offerHandoff(true) }
   /** A shared read-only link for friends who just want to watch. */
@@ -187,7 +195,7 @@ export class Host {
       s.seats = (await this.client.seats()).seats
       out.joined = this.pending.filter(p => !before.has(p.seat)).map(p => p.name)
       out.newActions = await this.drainActions(out)
-      if (now - s.lastHeartbeat >= HEARTBEAT_MS) { await this.client.heartbeat(s.holder, this.tierToken?.(), this.pass?.()); s.lastHeartbeat = now }
+      if (now - s.lastHeartbeat >= HEARTBEAT_MS) { await this.client.heartbeat(s.holder, this.tierToken?.(), this.pass?.(), this.hostHero?.()); s.lastHeartbeat = now }
       await this.flush()
       s.errors = 0
       s.lastError = null
@@ -263,11 +271,22 @@ export class Host {
     this.state.seats = (await this.client.seats()).seats
     const seat = this.findSeat(who)
     if (typeof seat === 'string') return seat
+    if (seat.hostPlay) return `${cleanName(seat.name)} is your own hero. To give it up: /loudroll-table-hero off.`
     if (seat.status === 'pending') await this.client.admit(seat.seat, false)
     else await this.client.kick(seat.seat)
     this.state.buffered = this.state.buffered.filter(b => b.seat !== seat.seat)
     this.state.seats = (await this.client.seats()).seats
     return `${seat.status === 'pending' ? 'Declined' : 'Kicked'} ${cleanName(seat.name)} (seat ${seat.seat}).`
+  }
+
+  /** The host stops playing their own hero: Claude voices it again. False: they had none; null: a table that cannot say. */
+  async leaveHero(): Promise<boolean | null> {
+    const { left } = await this.client.heroLeave()
+    if (left === undefined) return null
+    const mine = new Set(this.state.seats.filter(s => s.hostPlay).map(s => s.seat))
+    this.state.buffered = this.state.buffered.filter(b => !mine.has(b.seat))
+    this.state.seats = (await this.client.seats()).seats
+    return left
   }
 
   /** Opens a round. By default the relay closes it as soon as every player is ready (the timer still applies). */
@@ -316,9 +335,10 @@ export class Host {
    * Closes the round on the relay, reads any last actions, and returns the
    * one escaped prompt that wakes the GM. The buffer is cleared.
    */
-  async resolveRound(brief?: string): Promise<{ prompt: string; count: number; roundId: number }> {
+  async resolveRound(brief?: string, world?: Pick<TabletopWorld, 'entities'> | null): Promise<{ prompt: string; count: number; roundId: number }> {
     const { round, actions } = await this.closeRound()
-    return { prompt: buildRoundPrompt(round.id, actions, { title: this.state.title, brief, table: this.players.filter(p => p.status === 'active').map(p => ({ seat: p.seat, name: p.name, traits: cleanTraits(p.look, p.style) })) }), count: actions.length, roundId: round.id }
+    const heroName = (p: Seat) => world?.entities.find(e => e.id === p.heroId)?.name ?? p.name
+    return { prompt: buildRoundPrompt(round.id, actions, { title: this.state.title, brief, table: this.players.filter(p => p.status === 'active').map(p => ({ seat: p.seat, name: p.name, traits: cleanTraits(p.look, p.style), ...(p.hostPlay ? { host: heroName(p) } : {}) })) }), count: actions.length, roundId: round.id }
   }
 
   /** Tells the relay the session is over, so every phone shows the end screen. Best effort: a relay that is down or already closed is fine. */
@@ -339,6 +359,7 @@ export class Host {
     }
     this.closedByRelay = false
     s.round = round
+    s.tellingWords = 0 // the next telling is the next round's
     await this.drainActions()
     const actions = s.buffered.slice()
     s.buffered = []
@@ -420,6 +441,7 @@ export class Host {
     const t = text.trim()
     if (!t) return
     const capped = t.length > MAX_NARRATION_CHARS ? `${t.slice(0, MAX_NARRATION_CHARS - 1)}…` : t
+    this.state.tellingWords = (this.state.tellingWords ?? 0) + wordsIn(capped)
     this.state.outbox.push({ key: `${this.state.campaignId}:n:${key}`, events: [{ type: 'narration', text: capped }] })
   }
 

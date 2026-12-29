@@ -10,7 +10,7 @@ export const PROTO = '1'
 export type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; ok: boolean; text: string }>
 
 /** `look` is the character the player built (#355): untrusted until clamped (character.ts paneLooks). */
-export type Seat = { seat: number; role: 'host' | 'player'; name: string; status: 'pending' | 'active' | 'kicked'; lastSeen?: number; /** The relay's presence: a live socket, or seen in the last 45 s (absent on an older relay: count as here). */ online?: boolean; look?: unknown; /** The class picked on the join page. */ hero?: string | null; spectator?: boolean; /** A mystery detective's voice and quirks, as the player wrote them (#420): untrusted. */ style?: string }
+export type Seat = { seat: number; role: 'host' | 'player'; name: string; status: 'pending' | 'active' | 'kicked'; lastSeen?: number; /** The relay's presence: a live socket, or seen in the last 45 s (absent on an older relay: count as here). */ online?: boolean; look?: unknown; /** The class picked on the join page. */ hero?: string | null; spectator?: boolean; /** A mystery detective's voice and quirks, as the player wrote them (#420): untrusted. */ style?: string; /** The host's own hero, played by the host (#682). */ hostPlay?: boolean; /** The hero on the board that the relay says is this seat's (#717); null: none yet. */ heroId?: string | null }
 export type RelayAction = { id: number; seat: number; name: string; roundId: number; text: string; ts: number }
 export type RelayRound = { id: number; open: boolean; openedAt: number; deadline: number | null; autoResolve?: boolean; autoResolved?: boolean }
 /** A roll made by the host's own fair dice, logged on the relay so players see it and patches can cite it. */
@@ -96,11 +96,11 @@ export class RelayClient {
     return this.req('POST', this.c('/round'), { action, ...(timerSeconds ? { timerSeconds } : {}), ...(autoResolve ? { autoResolve: true } : {}) })
   }
   /** `holder` renews this client's Game Master seat lease along with the host heartbeat. */
-  heartbeat(holder?: string, tierToken?: string, pass?: string): Promise<{ ok: true; resumed?: boolean; tier?: string; maxSeats?: number; tierUntil?: number | null; lease?: { mine: boolean; expires: number; active: boolean } }> {
-    return this.req('POST', this.c('/heartbeat'), { ...(holder ? { holder } : {}), ...(tierToken ? { tierToken } : {}), ...(pass ? { pass } : {}) })
+  heartbeat(holder?: string, tierToken?: string, pass?: string, /** the board id of the hero the host would play ('' none), so no friend is let in under its name (#682) */ hostHero?: string): Promise<{ ok: true; resumed?: boolean; tier?: string; maxSeats?: number; tierUntil?: number | null; lease?: { mine: boolean; expires: number; active: boolean } }> {
+    return this.req('POST', this.c('/heartbeat'), { ...(holder ? { holder } : {}), ...(tierToken ? { tierToken } : {}), ...(pass ? { pass } : {}), ...(hostHero !== undefined ? { hostHero } : {}) })
   }
   /** Claims the Game Master seat. `takeover` is the host's explicit hand-over from another client. */
-  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number }> {
+  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number; /** This table can seat its host too (#682). Missing on an older relay. */ hostHero?: boolean }> {
     return this.req('POST', this.c('/gm/lease'), { holder, ...(takeover ? { takeover: true } : {}) })
   }
   releaseLease(holder: string): Promise<{ released: boolean }> { return this.req('POST', this.c('/gm/lease'), { holder, release: true }) }
@@ -124,9 +124,13 @@ export class RelayClient {
   /** Revokes every shared spectator link at once. */
   revokeSpectators(): Promise<{ revoked: number }> { return this.req('DELETE', this.c('/spectators')) }
   /** Host handoff, step 1: a one-time code another session redeems. `cancel` withdraws the offer. */
-  offerHandoff(cancel = false): Promise<{ code?: string; expires?: number; ttlMs?: number; cancelled?: boolean }> { return this.req('POST', this.c('/handoff'), cancel ? { cancel: true } : {}) }
+  offerHandoff(cancel = false): Promise<{ code?: string; expires?: number; ttlMs?: number; cancelled?: boolean; /** The table is full: the host's own hero leaves it when the code is taken. */ heroLeaves?: boolean }> { return this.req('POST', this.c('/handoff'), cancel ? { cancel: true } : {}) }
   /** Host handoff, step 2 (no token: the code is the credential). Returns the NEW host token. */
   takeHandoff(code: string): Promise<HandoffTaken> { return this.req('POST', this.c('/handoff/take'), { code, proto: 1 }) }
+  /** "Play your hero" (#682): a one-time code for the host's own player seat. The seat is made when the page redeems it. */
+  heroSeat(who: { name: string; look?: unknown; hero?: string; entity?: string }): Promise<{ code: string; expires: number; seat?: number }> { return this.req('POST', this.c('/host-seat'), { ...who, proto: 1 }) }
+  /** The host stops playing their own hero. An older relay answers without `left`. */
+  heroLeave(): Promise<{ left?: boolean }> { return this.req('POST', this.c('/host-seat'), { off: true, proto: 1 }) }
   rotateInvite(): Promise<{ invite: string; inviteUrl: string; inviteExpires: number }> { return this.req('POST', this.c('/rotate-invite'), {}) }
   /** Ends the session (host only): every phone gets the end screen, and the table goes read-only (it can be reopened). */
   end(): Promise<{ ok: true; ended: true }> { return this.req('POST', this.c('/end'), {}) }

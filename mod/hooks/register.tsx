@@ -33,6 +33,7 @@ import {
 } from './vendor.js'
 import { GAME_PACK_IDS, MODE_PACKS, PackLoadError, builtinPack, growthBlock, loadPackText, packHudDecl, resolveDefine, sleepTurnsOf, storyPrompt, styleIdOf, titlesOf } from './vendor.js'
 import { buildRecap, recapLines, recapRoll } from './vendor.js'
+import { cardNote } from './vendor.js'
 import { DEFAULT_TABLE_RATING, ratingFloorLine, stripRoundHeader } from './vendor.js'
 import type { Feedback, LoadedPack, RecapRoll } from './vendor.js'
 import { campaignPrompt, campaignTableSettings, campaignWorld, helpLine, lookOf, nextProgress, pictureCampaign, startProgress, stepStates, validateCampaign } from './vendor.js'
@@ -73,7 +74,7 @@ import { Host, syncPatch } from './host/host'
 import { TYPING_HOLD_MS, autoLine, autoOf, autoStep, noteHold } from './host/autoflow'
 import type { AutoState, HostSession } from './host/autoflow'
 import { Mirror, PUSH_MS as MIRROR_PUSH_MS, viewLink, type MirrorIntent } from './mirror/mirror'
-import { gmAsk, gmAttachAgain, gmCommand, gmDetach, gmPane, gmStart, type LiveIo } from './gm/live'
+import { gmAsk, gmAttachAgain, gmCommand, gmDetach, gmPane, gmStart, openBrowser, type LiveIo } from './gm/live'
 import { DESK_TOOL, DESK_TOOL_SPEC, DRAFT_TIMEOUT_MS, DRAFT_TOKENS, gmFlag, whoRuns, type GmTable } from './gm/table'
 import { detectivesPatch, stageCommand } from './hoststage'
 import { CASE_ROUND_SECONDS, detectiveNames, gameEvents, hostableMystery, hostedMysteryPrompt, interviewWake, needsRollover, noteOutputs, openingWake, stylesOf, traitsOf } from './hostmystery'
@@ -92,6 +93,7 @@ import { handAnswered, handNotice, handTick, handTurn, handWake, startNextGm } f
 import type { HandIo } from './host/handrun'
 import { DM_AGENT_TYPE, gmTools, LOCKED_REASON, REPORT_REFUSED, lockdownDecision } from './host/lockdown'
 import { looksLikeHostReport } from './host/report'
+import { HERO_COMMAND, HERO_OFFER, heroCommand, hostHeroOf, hostSeatOf, reservedHeroOf, type HeroIo, type KeptHero } from './host/ownhero'
 import {
   changesBoard, createObserver, detectBlank, detectEntities, detectHud, detectHudOverflow, detectLamplightPatch, detectLamplightRoll, detectLayout, detectSilentMove, detectSilentTurn, detectStuck, detectTruncation, detectTurnCount,
   fallbackBeat, fallbackMove, fallbackPose, fileSink, LOG_DIRNAME, LOG_FILENAME, movedAnyone, movesBoard, reconcileTurns, summarizeIssues, turnBrief,
@@ -194,7 +196,7 @@ let table: { campaignId: string; hosted: HostedTable } | null = null
 const HOST_STORE_KEY = 'host'
 // Public production relay. `/loudroll-table-host http://localhost:8787` points at a local one.
 export const DEFAULT_RELAY = 'https://relay.loudroll.com'
-/** #688, the same switch the servers have, for a game played in this session: LOUDROLL_DRAW_ANYTHING=1 shows a paper cut-out, not another creature, for what the game cannot draw. Read once. */
+/** #688, the same switch the servers have, for a game played in this session: LOUDROLL_DRAW_ANYTHING=1 keeps drawings sent with a patch (name cards show either way). Read once. */
 let paperOn: boolean | undefined
 async function showsCutOuts($: Ctx): Promise<boolean> {
   if (paperOn === undefined) {
@@ -476,6 +478,7 @@ async function hostTick($: EngineInterface): Promise<void> {
     if (!h || h.state.ended) { stopPoll(); return }
     const now = await $.clock.now()
     await refreshHostPass($, h, now).catch(() => undefined) // never holds up the table
+    await tendHostHero($, h).catch(() => undefined)
     await linkWhenRefused($, h, now).catch(() => undefined)
     const r = await hostOp(() => h.poll(now))
     if (r.joined.length) $.ui.toast(`Loudroll: ${r.joined.map(displayName).join(', ')} asked to join. /loudroll-table-admit <name> or /loudroll-table-kick <name>.`)
@@ -491,6 +494,44 @@ async function hostTick($: EngineInterface): Promise<void> {
   } catch { /* the next tick tries again */ } finally {
     ticking = false
   }
+}
+
+const HOST_HERO_KEY = 'host-hero'
+/** The hero the host has played in the game being hosted (#682), read once and written when it changes. */
+let keptHeroCache: { hero: KeptHero | null } | null = null
+/** The host's hero at this table before they have sat down as it: a guess or a link just asked for. Never saved, holds no name. */
+let pickedHero: { table: string; hero: KeptHero } | null = null
+async function playedHero($: EngineInterface, title: string): Promise<KeptHero | null> {
+  keptHeroCache ??= { hero: (((await $.store.get(HOST_HERO_KEY)) as unknown as KeptHero | undefined) ?? null) }
+  return keptHeroCache.hero?.title === title ? keptHeroCache.hero : null
+}
+/** What the command offers first: this table's pick, else the saved one. */
+const keptHero = async ($: EngineInterface, h: Host): Promise<KeptHero | null> => (pickedHero?.table === h.state.campaignId ? pickedHero.hero : playedHero($, h.state.title))
+/** The host sat down as this hero, or gave theirs up (`off`): that is kept with the game. */
+async function keepHero($: EngineInterface, hero: KeptHero): Promise<void> {
+  pickedHero = null
+  if (JSON.stringify(keptHeroCache?.hero) === JSON.stringify(hero)) return
+  keptHeroCache = { hero }
+  await $.store.set(HOST_HERO_KEY, hero as never)
+}
+/**
+ * At hosting and before each poll: keeps the hero the host is seated as, else notes the pick made while no friend is in, and says
+ * which hero's name to hold for them (the heartbeat carries it): one they have played, or their saved character's.
+ */
+async function tendHostHero($: EngineInterface, h: Host): Promise<void> {
+  if (!h.state.canPlay || h.state.mystery) return
+  const w = await getWorld($)
+  if (!w) return
+  const look = await savedLook($)
+  const seated = w.entities.find(e => e.id === hostSeatOf(h.state.seats)?.heroId)
+  if (seated) await keepHero($, { title: h.state.title, id: seated.id, name: seated.name })
+  else if (!isIsland(w) && !h.state.seats.some(s => s.role === 'player' && !s.hostPlay)) {
+    const kept = await keptHero($, h)
+    const guess = kept?.off ? undefined : hostHeroOf(w, h.state.seats, look, kept)
+    if (guess) pickedHero = { table: h.state.campaignId, hero: { title: h.state.title, id: guess.id, name: guess.name } }
+  }
+  const played = await playedHero($, h.state.title)
+  h.hostHero = () => (isIsland(w) ? '' : reservedHeroOf(w, h.state.seats, look, played)?.id ?? '')
 }
 
 /** The round-based modes' half of a host tick: resolve a finished round, and keep an island's round open. */
@@ -558,7 +599,7 @@ async function autoTick($: EngineInterface, h: Host, a: AutoState): Promise<void
   const s = h.state
   const quiet: HostSession = { typing: false, busy: false, limited: null }
   const input = (session: HostSession) => ({
-    now, round: s.round, buffered: s.buffered, players: h.players.filter(p => p.status === 'active'),
+    now, round: s.round, buffered: s.buffered, tellingWords: s.tellingWords, players: h.players.filter(p => p.status === 'active'),
     ready: s.ready && s.round && s.ready.round === s.round.id ? s.ready.seats : [], closedByRelay: h.relayClosed,
     paused: s.paused, ended: !!s.ended, gmIdle: gmIdleFor(gm), gmStalled: gm.mode === 'agent' && !!gm.stalled, session,
   })
@@ -719,10 +760,10 @@ async function tickCase($: EngineInterface, h: Host, w: TabletopWorld): Promise<
 export async function resolveAndWake($: EngineInterface, inHook = false): Promise<string> {
   const h = await getHost($)
   if (!h) return 'Not hosting. /loudroll-table-host starts.'
-  const brief = (await getWorld($))?.brief
-  const { prompt, count, roundId } = await hostOp(() => h.resolveRound(brief))
+  const w = await getWorld($)
+  const { prompt, count, roundId } = await hostOp(() => h.resolveRound(w?.brief, w))
   await saveHost($)
-  const island = isIsland(await getWorld($))
+  const island = isIsland(w)
   if (island) { try { await hostOp(() => h.openRound(ISLAND_ROUND_SECONDS, false)); await saveHost($) } catch { /* /loudroll-table-round opens one */ } }
   if (island && count === 0) { $.ui.invalidate('ui.render'); return `Round ${roundId} closed with no actions; a fresh one is open.` }
   const gm = await getGm($)
@@ -950,6 +991,7 @@ async function postNarration($: EngineInterface, text: string, key: string): Pro
 
 async function stopHosting($: EngineInterface): Promise<void> {
   stopPoll()
+  heroLinkShown = null
   host = null
   hostSnap = null
   table = null
@@ -1293,17 +1335,23 @@ function deliverOut($: EngineInterface, out: CommandOut): void {
 /** Friends are in and no round was ever opened in a game Claude runs: what the host types next. An island opens its own rounds. */
 const NEXT_STEP = 'Everyone in? Type /loudroll-table-round to start.'
 function awaitingFirstRound(h: HostState | null, w: TabletopWorld | null | undefined): boolean {
-  return !!h && !h.ended && !h.round && !h.mystery?.log.length && !autoOf(h).started && !isIsland(w) && h.seats.some(p => p.role === 'player' && p.status === 'active')
+  return !!h && !h.ended && !h.round && !h.mystery?.log.length && !autoOf(h).started && !isIsland(w) && h.seats.some(p => p.role === 'player' && p.status === 'active' && !p.hostPlay)
 }
+
+/** The unused "Play your hero" link when no browser could be opened (#682). In memory only: it is a one-time key, and it runs out by itself. */
+let heroLinkShown: { url: string; until: number; again: boolean } | null = null
 
 function hostLines(h: HostState | null, gm: GmState | null, now: number, rounds = true): string[] {
   if (!h) return []
   const out: string[] = []
   out.push(h.ended ? `Hosting stopped: ${h.ended}. (If you handed the table over, that is expected.) Tools stay locked; /loudroll-table-unhost unlocks.` : 'Campaign live: tools locked')
   out.push(`Invite: ${h.inviteUrl}`)
+  if (!h.ended && heroLinkShown && heroLinkShown.until > now && (heroLinkShown.again || !hostSeatOf(h.seats))) out.push(`Play your hero (only for you, works once): ${heroLinkShown.url}`)
+  else if (!h.ended && h.canPlay && rounds && !h.mystery && !hostSeatOf(h.seats)) out.push(`Play your own hero in your browser: ${HERO_COMMAND}`)
   if (!h.ended) out.push('Friends who only watch: /loudroll-watch share (read-only link). Pass hosting to a player: /loudroll-table-handoff.')
+  if (!h.ended && hostSeatOf(h.seats)) out.push(`Stop playing your hero: ${HERO_COMMAND} off`)
   const players = h.seats.filter(p => p.role === 'player' && p.status !== 'kicked')
-  out.push(players.length ? `Seats: ${players.map(p => `${displayName(p.name)} (${p.status === 'pending' ? 'waiting: /loudroll-table-admit' : `seat ${p.seat}`})`).join(', ')}` : `Seats: none yet (up to ${h.maxSeats})`)
+  out.push(players.length ? `Seats: ${players.map(p => `${displayName(p.name)} (${p.status === 'pending' ? 'waiting: /loudroll-table-admit' : `seat ${p.seat}${p.hostPlay ? ', you' : ''}`})`).join(', ')}` : `Seats: none yet (up to ${h.maxSeats})`)
   if (h.mystery) {
     out.push(`Case ${h.mystery.closed ? 'closed' : 'open'}: ${h.mystery.detectives.length} detective${h.mystery.detectives.length === 1 ? '' : 's'} (${detectiveNames(h.mystery)}), ${h.mystery.log.length} move${h.mystery.log.length === 1 ? '' : 's'}${h.mystery.closed ? '.' : ' so far. They play on their phones.'}`)
     if (h.mystery.verdict) out.push('The table has accused: the Game Master narrates the reveal next.')
@@ -2162,6 +2210,7 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
   if (islandBody) h.queueGame(islandBody)
   host = h
   await saveHost($)
+  await tendHostHero($, h).catch(() => undefined)
   const mode = forceMain ? 'main' : mystery ? 'agent' : await registerGm($, w.title, w)
   await setGm($, { mode, agentId: null, model: null, waking: null, turnId: null, lastRound: 0 })
   await registerTools($)
@@ -2179,6 +2228,7 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
     text: [
       `Hosting "${w.title}" on ${h.state.relay}. Up to ${h.state.maxSeats} friends can join; your own hero does not take a seat. Tools outside the game are locked while the table is live.`,
       copied ? 'The invite link is copied and shown in the side panel.' : 'The invite link is in the side panel.',
+      ...(h.state.canPlay && !mystery && !isIsland(w) ? [HERO_OFFER] : []),
       isIsland(w) ? 'Players who join wait for you: /loudroll-table-admit <name>. On an island a round is always open: friends just type, and the Game Master answers each thing as it arrives.'
         : mystery ? 'Friends join as detectives and wait for you: /loudroll-table-admit <name>. When everyone is in, /loudroll-table-round opens the case (late joiners can watch but not investigate).'
         : `Players who join wait for you: /loudroll-table-admit <name>. Then /loudroll-table-round opens the first round; after that the rounds run themselves (/loudroll-table-auto off to run them yourself).${w.brief ? '' : ' Tell the Game Master your world first: /loudroll-table-world <a few sentences>.'}`,
@@ -2214,10 +2264,12 @@ async function handoffCommand($: EngineInterface, arg: string): Promise<CommandO
       `Handoff ready for ${mins} minutes. The table is paused. Send this line, in a private message, to the player who will host:`,
       takeLine(h, o.code),
       'They need Claude Code with the Loudroll mod. It works once. When they take over, your host token stops working and your pane shows the table as ended; they can resume it with /loudroll-table-unpause.',
+      o.heroLeaves ? 'The table is full, so your own hero goes back to the Game Master when they take over.' : '',
       o.watchUrl ? `To keep watching, open ${viewLink(o.watchUrl, h.state.relay, DEFAULT_RELAY)} (read-only).` : '',
       'Changed your mind? /loudroll-table-handoff cancel',
     ].filter(Boolean).join('\n') }
   } catch (e) {
+    if (e instanceof RelayError && e.code === 'table_full') return { text: `This table is full, and your own hero would take one more seat. ${HERO_COMMAND} off gives your hero back to the Game Master; then type /loudroll-table-handoff again.` }
     if (e instanceof RelayError && e.code === 'handoff_unsupported') {
       const why = e.body.reason === 'mystery' ? 'A murder mystery cannot change hands: the sealed case lives only in the host session, and a new host could not know the answer.' : e.body.reason === 'account_table' ? 'This table belongs to an account (Loudroll app or a signed-in host), so it keeps its host.' : 'This table cannot change hands.'
       return { text: `${why} Nearest safe version: /loudroll-end saves it, and the other player starts their own table from a copy of the save.` }
@@ -2240,6 +2292,7 @@ async function takeCommand($: EngineInterface, arg: string): Promise<CommandOut>
     taken = await Host.take(fetchVia($), relayArg || DEFAULT_RELAY, id, code, await $.clock.now())
   } catch (e) {
     if (e instanceof RelayError && (e.code === 'no_handoff' || e.code === 'bad_handoff_code')) return { text: 'That handoff code did not work. It lasts 15 minutes and works once. Ask the host for a fresh /loudroll-table-handoff.' }
+    if (e instanceof RelayError && e.code === 'table_full') return { text: `This table is full, and its old host's hero would take one more seat. Ask them to type ${HERO_COMMAND} off, then type the same line again.` }
     return { text: e instanceof RelayError ? `Relay said no: ${e.code}` : String((e as Error)?.message ?? e) }
   }
   const { host: h, narration } = taken
@@ -2422,6 +2475,7 @@ export function campaignOf(w: TabletopWorld | null | undefined): Campaign | null
 }
 
 const TELL_HOST_INVITE = 'Tell the host, in plain words: the invite link is in the side panel (and copied, if the line above says so); they send it to their friends, who open it on loudroll.com, pick a hero and ask to join. The host lets each one in with /loudroll-table-admit <name>, then /loudroll-table-round starts play. Do not repeat or guess the link.'
+const TELL_HOST_HERO = `Also tell them they can play too: ${HERO_COMMAND} opens their own hero in their browser.`
 const withCampaign = <T,>(w: TabletopWorld | null | undefined, f: (c: Campaign) => T): T | null => { const c = campaignOf(w); return c ? f(c) : null }
 
 /** A host pass from the linked loudroll.com account for a table a person runs (#485 U7): 'new' for a new table, or a table's id for its next sitting. */
@@ -2466,6 +2520,25 @@ const gmIo = ($: EngineInterface): LiveIo => ({
   surface: lastSurface,
   defaultRelay: DEFAULT_RELAY,
 })
+
+/** The engine as "Play your hero" needs it (./host/ownhero.ts, #682). */
+async function heroIo($: EngineInterface, world: TabletopWorld | null): Promise<HeroIo> {
+  const io = gmIo($)
+  const h = await getHost($)
+  return {
+    world, look: await savedLook($), kept: h ? await keptHero($, h) : null,
+    remember: async hero => { if (hero.off) await keepHero($, hero); else if (h) pickedHero = { table: h.state.campaignId, hero } },
+    rename: async (id, name) => {
+      const now = await getHost($)
+      if (!now) return
+      await stageBoard($, now, { entities: [{ id, name }] })
+      await saveHost($)
+      await flushSoon($)
+    },
+    defaultRelay: DEFAULT_RELAY, copy: io.copy, open: link => openBrowser(io, link),
+    show: async link => { heroLinkShown = link && { ...link, again: !!hostSeatOf((await getHost($))?.state.seats ?? []) }; if (link) await openPane($) },
+  }
+}
 
 /** `/loudroll-start --campaign <name>` (and the build's "Start it now"): the first scene on the board, Claude as the Game Master. `world` is set only when it started. */
 async function startCampaign($: EngineInterface, world: TabletopWorld | null, ref: string, title = '', by: { who?: unknown; relay?: string } = {}): Promise<CommandOut & { world?: TabletopWorld }> {
@@ -3018,7 +3091,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
   if (word === 'host') return hostCommand($, rest.join(' '), world)
   if (word === 'handoff') return handoffCommand($, rest.join(' '))
   if (word === 'take') return takeCommand($, rest.join(' '))
-  if (word === 'admit' || word === 'kick' || word === 'round' || word === 'drop' || word === 'invite' || word === 'unhost' || word === 'unpause' || word === 'retry' || word === 'auto') {
+  if (word === 'admit' || word === 'kick' || word === 'round' || word === 'drop' || word === 'invite' || word === 'unhost' || word === 'unpause' || word === 'retry' || word === 'auto' || word === 'hero') {
     const h = await getHost($)
     if (!h) return { text: 'Not hosting. /loudroll-table-host [relayUrl] starts.' }
     const arg = rest.join(' ')
@@ -3037,6 +3110,11 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
         return { text: t }
       }
       if (word === 'invite') return { text: (await copyInvite($, h.state.inviteUrl)) ? 'Invite link copied (it is also in the side panel).' : 'The invite link is in the side panel.' }
+      if (word === 'hero') {
+        const t = await heroCommand(await heroIo($, world), h, arg)
+        $.ui.invalidate('ui.render')
+        return { text: t }
+      }
       if (word === 'drop') { const t = h.drop(arg); await saveHost($); $.ui.invalidate('ui.render'); return { text: t } }
       if (word === 'round') {
         const w = await getWorld($)
@@ -3314,7 +3392,10 @@ async function servePatch($: EngineInterface, input: Record<string, unknown>): P
   const receipt = placeReceipt(shown)
   // #312: the chat prints this answer to the player, so it is one short line unless the board said something the Game Master needs.
   const brief = summarizeChange(world, next, { brief: true })
-  return { result: `Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
+  // A creature we cannot draw shows as its name (#688): the Game Master is told once, and the story goes on.
+  let card: string | undefined
+  try { card = cardNote(world, next, { words: worldCastLooks(next) }) } catch { /* the board is already saved */ }
+  return { result: `Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${card ? `\n${card}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
 }
 
 /** loudroll_case: seal / review / notes / accuse. Only "review" (for the GM) ever returns the sealed truth before the case closes. */
@@ -3669,7 +3750,7 @@ export const register: Register = on => {
     const h = hosted ? await getHost($) : null
     const live = !!h && !h.state.ended
     await syncLean($)
-    return { result: [out.text, ...(hosted ? [hosted.text] : []), ...(live ? [TELL_HOST_INVITE, ...(hosted!.context ?? [])] : out.context ?? [])].join('\n') }
+    return { result: [out.text, ...(hosted ? [hosted.text] : []), ...(live ? [TELL_HOST_INVITE, ...(hosted!.text.includes(HERO_OFFER) ? [TELL_HOST_HERO] : []), ...(hosted!.context ?? [])] : out.context ?? [])].join('\n') }
   }))
 
   on('tool.call', { tool: new RegExp(`^${DESK_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_desk', async () => ({ result: await gmAsk(gmIo($), String(stripReserved(e as unknown as Record<string, unknown>).ask ?? '')) })))

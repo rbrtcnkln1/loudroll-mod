@@ -19,6 +19,8 @@ Keep the page open. It says **Waiting** until your friend lets you in, then the 
 
 The story comes a piece at a time: press **Next** until the question is there. Pick an idea or type your own, then press **Act**. You should see **Your move is in**. Nothing to add? Press **Skip my turn**. Dice roll by themselves.
 
+A small clock shows the time that is left, on the story pages too. If it says **Your friends are ready**, finish reading and move before it runs out, or the turn plays without you.
+
 ![Your turn: the story, four ideas to tap, and the Act button marked](https://loudroll.com/guides/img/turn.webp "375x812")
 
 ## 4. Pause, or come back
