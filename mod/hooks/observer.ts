@@ -14,8 +14,8 @@ import type { TabletopAction, TabletopPatch, TabletopWorld } from '../types'
 import { ROLL_FADE, ROLL_HOLD, ROLL_TUMBLE } from './vendor.js'
 import type { Frame, Sim, SpriteDraw } from './vendor.js'
 import { MAP_H, MAP_W } from './vendor.js'
-import { farWalkTile, nameTags, resolveMotions, sceneBlocked, travelPhrase } from './vendor.js'
-import type { MotionReading } from './vendor.js'
+import { farWalkTile, nameTags, sceneBlocked, travelPhrase } from './vendor.js'
+import { resolveMotions, type MotionReading } from './motion/vendor.js'
 
 // ---------- shapes ----------
 

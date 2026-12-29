@@ -11,6 +11,7 @@ import type { SpectatorLink } from '../host/client'
 import type { Fetch, HostEvent, RollRecord } from '../host/client'
 import { newRollId, rollRecord, syncPatch } from '../host/host'
 import type { TabletopRoll, TabletopWorld } from '../../types'
+import { wirePatch } from '../vendor.js'
 
 /** Pushes are at most this far apart (the hard ceiling is 2 a second); everything queued meanwhile rides in the same push. */
 export const PUSH_MS = 500
@@ -142,7 +143,7 @@ export class Mirror {
     if (q.length > MAX_QUEUED) { q.splice(0, q.length - MAX_QUEUED); this.state.needsSync = true }
   }
   /** `placed` is the patch the world applied (the same one a hosted table sends). */
-  queuePatch(patch: unknown): void { this.push({ type: 'patch', patch }) }
+  queuePatch(patch: unknown): void { this.push({ type: 'patch', patch: wirePatch(patch) }) } // the relay refuses resolved drawings (wire.ts)
   queueGame(data: unknown): void { this.push({ type: 'game', data }) }
   queueNarration(text: string): void {
     const t = text.trim()
@@ -156,7 +157,7 @@ export class Mirror {
     this.state.needsSync = false
     const p = syncPatch(world)
     // (the hosted table's "The table opens to friends." line is not true of a solo game)
-    if (p) { const { log: _log, ...rest } = p as typeof p & { log?: unknown }; this.push({ type: 'patch', patch: rest }); this.flushSoon() }
+    if (p) { const { log: _log, ...rest } = p as typeof p & { log?: unknown }; this.queuePatch(rest); this.flushSoon() }
   }
   /** The library and build state the page draws when no game is on screen (`{ front }`): the newest one wins, and it goes out at once. */
   queueFront(front: unknown, o: { urgent?: boolean } = {}): void {

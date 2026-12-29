@@ -111,7 +111,7 @@ function loopController(): AbortController {
 stopOrphanedLoops()
 
 /** Test seam: forget everything this module remembers (a reload does the same). */
-export function resetSound(): void { prefsCache = null; prefsLoading = null; music = null; bed = null; fading.clear(); deaf = false; lastWorld = null; lastSfxAt = 0; clips.clear() }
+export function resetSound(): void { prefsCache = null; prefsLoading = null; music = null; bed = null; held = false; interactive = undefined; fading.clear(); deaf = false; lastWorld = null; lastSfxAt = 0; clips.clear() }
 
 /** The first read, shared: two turns racing at the start of a game read the store once and agree on what they found. */
 let prefsLoading: Promise<SoundPrefs> | null = null
@@ -141,6 +141,34 @@ export function soundStop(): void {
   bed = null
   for (const f of fading) f.abort()
   fading.clear()
+}
+
+/** False for a `-p` or SDK session (the desktop app is one): nobody types at a prompt, and a turn waits for the plugin's calls. */
+let interactive: boolean | undefined
+export function setInteractive(on: boolean): void { interactive = on }
+/** False until something has said which kind of session this is (a hot reload forgets). */
+export const knowsSession = (): boolean => interactive !== undefined
+/** What the CLI's own entrypoint says, for when `session.start` has not been heard. */
+export const interactiveEntrypoint = (entrypoint: string | undefined): boolean => !/^sdk|^claude-desktop$/.test(entrypoint ?? '')
+/** A turn is ending in such a session: loops are stopped until `soundRelease`. */
+let held = false
+/**
+ * A headless session ends a turn only once every call the plugin has in flight has answered, and a looping clip never does:
+ * every turn then took the engine's 60 s cap (measured 2026-12-28; starting the loop from a timer does not detach it
+ * there). The wait covers what is in flight when the turn ends, so the loops stop then and start again just after. A
+ * terminal session does not wait, and is never held.
+ */
+export function soundHold(): boolean {
+  if (interactive !== false) return false
+  held = true
+  soundStop()
+  return true
+}
+/** Starts the loops the game wants again. */
+export async function soundRelease(io: SoundIO): Promise<void> {
+  if (!held) return
+  held = false
+  if (lastWorld) await soundStep(io, lastWorld, lastWorld)
 }
 
 /** Plays a clip without waiting for it; an engine that cannot play marks the module deaf so it stops rendering sound nobody hears. */
@@ -206,8 +234,10 @@ export async function soundStep(io: SoundIO, prev: TabletopWorld | null, next: T
     const mood = prefs.music ? moodOf(next) : null
     if (!mood) stopMusic()
     announce(io, prefs)
-    if (mood && music?.mood !== mood) { stopMusic(); startMusic(io, mood, prefs.volume) }
-    setBed(io, prefs.ambience ? ambienceOf(next) : [], prefs.volume)
+    if (!held) {
+      if (mood && music?.mood !== mood) { stopMusic(); startMusic(io, mood, prefs.volume) }
+      setBed(io, prefs.ambience ? ambienceOf(next) : [], prefs.volume)
+    }
     const cues = cuesBetween(prev, next)
     const now = Date.now()
     if (cues.length && now - lastSfxAt >= SFX_GAP_MS) {

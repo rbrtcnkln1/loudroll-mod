@@ -41,7 +41,7 @@ Use it when you are done for now, or to pick another game.
 Example: `/loudroll-end`
 
 ### `/loudroll-x`
-The X-card. Pauses the scene right now, with no questions and nothing to explain: the Game Master fades the scene out, changes the subject and asks how you want to go on. At a hosted table it also pauses the table for everyone (players see the pause) until you run `/loudroll-table-unpause`. Players at a table have their own X-card button on the page; this is the host's, from the keyboard. Every game's Game Master prompt and the in-game hint point at it.
+Pause (the red X, the safety tool many tables call the X-card). Pauses the scene right now, with no questions and nothing to explain: the Game Master fades the scene out, changes the subject and asks how you want to go on. At a hosted table it also pauses the table for everyone (players see the pause) until you run `/loudroll-table-unpause`. Players at a table have their own Pause button (red X) on the page; this is the host's, from the keyboard. Every game's Game Master prompt and the in-game hint point at it.
 Use it the moment anything feels wrong. It is always safe to use.
 Example: `/loudroll-x`
 
@@ -49,6 +49,8 @@ Example: `/loudroll-x`
 Opens your game in a browser at full speed. A solo game does this by itself when it starts (`/loudroll` and `/loudroll-start` do it too, with the game library on the page): the link is printed under the start message, and in the Claude desktop app the Game Master opens it in the built-in browser pane (once per game, never holding up the turn). Run this to print and copy the link again or to open it again. While a browser tab is open the pane above your prompt drops to a light view (hero details, tips and the link) to save your computer's effort; close the tab and the full pane comes back.
 `off` stops sending the game to the browser view at all (nothing from the game leaves your computer) and deletes its table; `on` turns it back on. Ending the game with `/loudroll-end` deletes the table too, and the next game gets a fresh link. With no relay reachable the game just runs in the pane.
 The link is a secret: anyone who has it can watch your game (read-only). Its secret part is after the `#`, so it is never sent to a server in a URL.
+Testers and developers: `LOUDROLL_DRAW_ANYTHING=1` in the environment shows a paper cut-out for what the game cannot draw in a game played in Claude Code (the servers have their own `DRAW_ANYTHING` switch, on in staging only).
+
 Testers and developers: set the environment variable `LOUDROLL_RELAY_URL` (for example `http://localhost:8787` for `wrangler dev` of the relay, or a staging relay) before starting Claude Code and the solo browser view uses that relay instead of production; the link then carries `?relay=<url>` (not secret) and keeps the viewer secret in the `#`. Unset means production (`https://relay.loudroll.com`). The value must be `https://`, or `http://` for localhost; anything else turns the browser view off rather than falling back to production. It is read when a new table is made, so set it before `/loudroll-start`. `/loudroll-table-host [relayUrl]` already takes its own relay.
 `share` makes a **spectator link** for friends who only want to watch: read-only, its own seat on the relay, secret in the `#` only. They see the board, the story and the dice, never a player's private clue or note, they cannot click (not even the library), they are not a player and never count toward the free games. At most 8 links and 12 open viewers per table; `revoke` ends every link at once. It also works while you host a table (the host makes it). The browser page has the same "Share spectator link" button. When a game ends the page shows a **recap card** (who, where, key moments, dice highlights) that can be saved as an image; it holds no links, codes or private notes.
 Example: `/loudroll-watch`
@@ -112,7 +114,7 @@ Use it to start the game, or to play a round now without someone who is slow.
 Example: `/loudroll-table-round 90`
 
 ### `/loudroll-table-auto [on | off]`
-Turns automatic rounds on or off (on by default; no word flips it). With them on, a round plays as soon as every friend who is still connected has acted or tapped Ready, and the next one opens when the Game Master has answered. A slow friend gets the round's wait (you get one line naming them after 30 seconds), and a phone that is gone does not hold the table. No Game Master turn ever runs without a new move, and the table waits, saying why, while you are typing, while your chat is busy with something else, or while your plan is at its usage limit. An X-card or a pause always wins.
+Turns automatic rounds on or off (on by default; no word flips it). With them on, a round plays as soon as every friend who is still connected has acted or tapped Ready, and the next one opens when the Game Master has answered. A slow friend gets the round's wait (you get one line naming them after 30 seconds), and a phone that is gone does not hold the table. No Game Master turn ever runs without a new move, and the table waits, saying why, while you are typing, while your chat is busy with something else, or while your plan is at its usage limit. A pause always wins: the round's timer stops with it, and after Resume the round has the time it had left, never less than 20 seconds.
 Use it when you would rather open and play every round yourself, or to switch the flow back on.
 Example: `/loudroll-table-auto off`
 
@@ -122,7 +124,7 @@ Use it when a move came in by mistake or should not count.
 Example: `/loudroll-table-drop Ana`
 
 ### `/loudroll-table-unpause`
-Resumes the table after a player tapped the X-card. The Game Master has already steered away; this lets play go on. It runs at once, even while the Game Master is still answering, and every phone resumes the moment it does.
+Resumes a paused table (a player tapped Pause, the red X, or you did). The Game Master has already steered away; this lets play go on, and an open round's timer picks up where it stopped. It runs at once, even while the Game Master is still answering, and every phone resumes the moment it does.
 Use it when the table has talked and is ready.
 Example: `/loudroll-table-unpause`
 

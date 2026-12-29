@@ -109,7 +109,7 @@ export class RelayClient {
     return this.req('POST', this.c('/roll'), { expr, purpose, ...(holder ? { holder } : {}) }, { 'idempotency-key': key.slice(0, 80) })
   }
   /** The host pauses or resumes the table (a player's X-card pause can only be lifted here). */
-  setPaused(paused: boolean, reason?: string): Promise<{ paused: boolean; seq: number }> { return this.req('POST', this.c('/pause'), { paused, ...(reason ? { reason } : {}) }) }
+  setPaused(paused: boolean, reason?: string): Promise<{ paused: boolean; seq: number; round?: RelayRound }> { return this.req('POST', this.c('/pause'), { paused, ...(reason ? { reason } : {}) }) }
   me(): Promise<Record<string, unknown>> { return this.req('GET', this.c('/me')) }
   /** All-or-nothing batch; the key makes a retry safe. */
   pushEvents(events: HostEvent[], idempotencyKey: string, holder?: string): Promise<{ seqs: number[]; seq: number; duplicate?: boolean; /** Mirror tables only: browsers watching right now. */ viewers?: number; /** Mirror tables only: the page needs the whole present (a viewer connected to an out-of-date copy). */ resync?: boolean; /** Mirror tables only: what the page's viewer clicked since the last answer. */ intents?: { id: string; intent: unknown }[] }> {

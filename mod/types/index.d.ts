@@ -186,10 +186,11 @@ export type TabletopSeason = 'spring' | 'summer' | 'autumn' | 'winter'
 /** The light of a place: reset when the place changes. */
 export type TabletopLight = 'bright' | 'dim' | 'candle' | 'neon' | 'glow'
 /** A prop on the scene, on a tile (its bottom-centre anchor); `fallen` draws it lying on its side. */
-export type TabletopPropPlacement = { kind: TabletopProp; x: number; y: number; fallen?: boolean; art?: PropArt }
+/** `as` (#688): a described thing's own name, when the painting of `kind` is not it: the board shows an item picture or a paper card with the name (described.ts). */
+export type TabletopPropPlacement = { kind: TabletopProp; x: number; y: number; fallen?: boolean; art?: PropArt; as?: string }
 /** A prop in a patch: x and y are optional (left out, it is placed by a seed from the scene name). */
 /** `as`: a made-up prop (#524): words ("glowing alien egg") or a PropArt recipe; `kind` is then what it counts as, and what shows if it cannot be drawn. */
-export type TabletopPropInput = { kind: TabletopProp; x?: number; y?: number; fallen?: boolean; art?: PropArt }
+export type TabletopPropInput = { kind: TabletopProp; x?: number; y?: number; fallen?: boolean; art?: PropArt; as?: string }
 /** Where the story is: the painter, the name, and what the place looks like right now. */
 export type TabletopScene = {
   biome: TabletopBiome; name: string; place?: string
@@ -261,7 +262,35 @@ export type TabletopEntity = {
   stance?: TabletopStance
   /** How big it is drawn on the board, feet on the tile (absent: normal). */
   scale?: TabletopScale
+  /** Its drawing (#688): an id into the world's `drawings`. Absent: the stock sprite, or a paper cut-out with its name. */
+  drawing?: string
 }
+
+/**
+ * A drawing (#688): what the host's Claude sends so that a made-up thing looks like itself. Data only (numbers, hex colours
+ * and letters from closed lists; packages/world drawing.ts checks it); the engine adds the outline, the shading, the left
+ * view and the walk. A view is pixel rows ("..aab", "..aab|" mirrors the left half) or shapes ("e x y w h c", ...).
+ */
+export type TabletopDrawing = {
+  /** letter -> #rrggbb */
+  pal: Record<string, string>
+  /** Letters with no shading. */
+  flat?: string
+  /** Letters that are a face: removed from a derived back. */
+  face?: string
+  /** Letters with no outline. */
+  bare?: string
+  front?: string[]
+  /** Facing right; left is its mirror. */
+  side?: string[]
+  /** Its own view, or the front with letters swapped and extra shapes. */
+  back?: string[] | TabletopDrawingBack
+  /** A second side frame, for what flaps, slithers or breathes. */
+  move?: string[]
+  /** An item or prop: one view. */
+  art?: string[]
+}
+export type TabletopDrawingBack = { swap: Record<string, string>; add?: string[] }
 
 /** A one-shot happening the pane animates; `n` is a world-wide counter. */
 export type TabletopEvent =
@@ -309,6 +338,12 @@ export type TabletopWorld = {
   rolls?: TabletopRoll[]
   /** Campaign mode; absent (older saves) means 'adventure'. */
   mode?: TabletopMode
+  /** Drawings (#688) by content id, each stored once; entities carry only the id. Capped, oldest unworn dropped first. */
+  drawings?: Record<string, TabletopDrawing>
+  /** Things drawn before they appear: entity id -> drawing id, worn as soon as an entity with that id is placed. */
+  drawnAhead?: Record<string, string>
+  /** Set by a server with drawing switched on: a thing with no drawing whose name the game cannot draw shows as a paper cut-out. */
+  drawAnything?: boolean
   /** Lamplight bedtime state: story turns taken, the sleep timer, and whether the closing has begun (the pane fades to night). */
   bedtime?: { turns: number; sleepAfter: number; goodnight: boolean }
   /** Tuckaway: the island (residents, relationships, needs, the Gazette). Public: drawn and shared with seats. */
@@ -371,6 +406,8 @@ export type TabletopEntityPatch = {
   stance?: string
   /** Any size word (tiny, small, large, huge, giant, mouse-sized...): the nearest of the five steps is kept (normal clears it). */
   scale?: string
+  /** A drawing id from the patch's `drawings` or the world's; 'none' takes the drawing off. */
+  drawing?: string
 }
 
 /** `at` is an entity id or a tile [x, y]. */
@@ -391,6 +428,10 @@ export type TabletopActionPatch = {
 }
 
 export type TabletopPatch = {
+  /** New drawings (#688), by content id. A patch carries each one only the first time the table sees it. */
+  drawings?: Record<string, TabletopDrawing>
+  /** Drawn ahead of need: entity id -> drawing id. An entity with that id wears it now or when it is placed. */
+  ready?: Record<string, string>
   /**
    * `biome` paints a built-in scene; `place` moves to a place minted with `define` (its biome and name). With neither,
    * the patch only changes the sky, light or props of the scene already showing (and removes no one).
@@ -538,6 +579,49 @@ export type MysteryCase = {
    * Optional for solo play; a case without it cannot be hosted.
    */
   table?: { motive: string; weapons: string[]; motives: string[] }
+  /** What the relay needs to run this case by itself (#691): every spoken line, room text, hint and ending. Optional; a case without it is played with a Game Master. */
+  script?: MysteryScript
+}
+
+/** One suspect's lines when the relay runs the case: first person, their own voice, at most 200 characters each. */
+export type MysterySuspectLines = {
+  /** The room they stand in. */
+  room: MysteryRoom
+  /** The first time anyone questions them. */
+  hello: string
+  /** Where they say they were (a lie only if the case says so). */
+  alibi: string
+  /** What they say about the victim. */
+  victim: string
+  /** Gossip: points at someone or something, always honest about what they believe. */
+  others: string
+  /** Nothing more to say. */
+  done: string
+  /** Shown a clue that means nothing to them. */
+  shrug: string
+  /** What they say to a question stays with whoever asked: it is not put in the others' notebooks. */
+  private?: true
+}
+/** The words of a case the relay runs (#691). Limits are in packages/mystery/src/check.ts. Secret until play reaches them: `shows`, `hints`, `truth` and `wrong` never leave the relay early. */
+export type MysteryScript = {
+  /** Read when the case opens: 2 or 3 pages. */
+  opening: string[]
+  /** One line for the shelf. */
+  pitch: string
+  /** A fair guess at the length of the night: 30 to 45 (20 or more for a small first case). */
+  minutes: number
+  /** Every room of the case. `arrive`: what you see on entering. `nothing`: a search that finds no more. */
+  rooms: Partial<Record<MysteryRoom, { arrive: string; nothing: string }>>
+  /** Every suspect, by id. */
+  suspects: Record<string, MysterySuspectLines>
+  /** What showing a clue to a suspect opens up. `gives`: the testimony clue (room 'anywhere') it earns. */
+  shows: { suspect: string; clue: string; say: string; gives?: string }[]
+  /** Free hints for a stuck table, in the order they are given. `for`: the clue it nudges toward, so it is skipped once the table has that clue. Never names the culprit. */
+  hints: (string | { for: string; text: string })[]
+  /** What really happened, 3 to 5 pages. Shown only at the end. */
+  truth: string[]
+  /** One page for a wrong accusation, before the truth. Does not name the culprit. */
+  wrong: string
 }
 
 export type MysteryFoundClue = { id: string; title: string; icon: TabletopItemSprite; room: string; text: string; turn: number }

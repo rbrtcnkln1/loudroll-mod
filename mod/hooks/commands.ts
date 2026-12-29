@@ -51,7 +51,7 @@ export const COMMANDS: readonly LoudrollCommand[] = [
   { name: START_COMMAND, sub: 'start', group: 'Play', description: 'Start a game: adventure, lamplight, mystery, tuckaway and more', argumentHint: '<game> [title]   games: adventure | lamplight | mystery | tuckaway | cozy-village | haunted-house   or --pack <file.json> | --campaign <name> [--gm claude|me|alone]' },
   { name: 'loudroll-resume', sub: 'resume', group: 'Play', description: 'Pick a saved game back up (each game keeps its own save)', argumentHint: '[game]' },
   { name: 'loudroll-end', sub: 'end', group: 'Play', description: 'Leave to the Loudroll start screen; the game stays saved and its music stops' },
-  { name: 'loudroll-x', sub: 'x', group: 'Play', description: 'Pause the scene right now (the X-card): the Game Master backs off' },
+  { name: 'loudroll-x', sub: 'x', group: 'Play', description: 'Pause the scene right now (the red X): the Game Master backs off' },
   { name: 'loudroll-watch', sub: 'watch', group: 'Play', description: 'Open your game in a browser, or share a read-only link for friends', argumentHint: '[share|revoke|off|on]' },
   { name: 'loudroll-character', sub: 'character', group: 'Play', description: 'Describe your hero in your own words and see them drawn', argumentHint: '[description]' },
 
@@ -67,7 +67,7 @@ export const COMMANDS: readonly LoudrollCommand[] = [
   { name: 'loudroll-table-round', sub: 'round', group: 'Play with friends', description: 'Open the first round (then rounds run by themselves), or play the open one now', argumentHint: '[seconds | now]', game: 'table' },
   { name: 'loudroll-table-drop', sub: 'drop', group: 'Play with friends', description: "Throw away a player's queued move before the round runs", argumentHint: '<name>', game: 'table' },
   { name: 'loudroll-table-auto', sub: 'auto', group: 'Play with friends', description: 'Turn automatic rounds on or off: the table keeps playing by itself', argumentHint: '[on|off]', game: 'table' },
-  { name: 'loudroll-table-unpause', sub: 'unpause', group: 'Play with friends', description: 'Resume the table after an X-card pause', game: 'table' },
+  { name: 'loudroll-table-unpause', sub: 'unpause', group: 'Play with friends', description: 'Resume the table after a pause', game: 'table' },
   { name: 'loudroll-table-retry', sub: 'retry', group: 'Play with friends', description: 'Wake the Game Master again if it stopped mid-round', game: 'table' },
   { name: 'loudroll-table-world', sub: 'world', group: 'Play with friends', description: 'Describe your world so the Game Master keeps to it', argumentHint: '<a few sentences about the place, mood and people>', game: 'table' },
   { name: 'loudroll-table-handoff', sub: 'handoff', group: 'Play with friends', description: 'Pass hosting to a player: you get a one-time code to send them', argumentHint: '[cancel]', game: 'table' },

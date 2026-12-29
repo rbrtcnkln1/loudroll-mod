@@ -39,7 +39,7 @@ For anything risky it rolls a die for real. You see the die tumble in the corner
 
 `/loudroll-end` saves the game and takes you back to the start screen. `/loudroll-resume` picks it up again. Each game keeps its own save, up to 10.
 
-Feeling unsure about a scene? `/loudroll-x` is the X-card. It pauses the story right now, with no questions.
+Feeling unsure about a scene? `/loudroll-x` is Pause (the red X). It pauses the story right now, with no questions.
 
 Every command is listed in [docs/commands.md](../docs/commands.md), or type `/loudroll-help`.
 
@@ -53,7 +53,7 @@ Your Claude Code is the only Game Master. Friends need no Claude and no install.
 4. `/loudroll-table-round` opens the first round. Everyone says what they do. From then on the rounds run by themselves: a round plays as soon as every connected friend has acted or tapped Ready, and the next one opens when the Game Master has answered. Someone slow? `/loudroll-table-round` plays the round now, or it plays by itself after 2 minutes. Prefer to run every round yourself? `/loudroll-table-auto off`.
 5. `/loudroll-table-unhost` stops hosting. Your online table stays saved for 30 days after its last game. `/loudroll-end` stops it too.
 
-If the pane says the table is waiting, `/loudroll-table-retry` wakes the Game Master. If a player taps the X-card, the table pauses until you run `/loudroll-table-unpause`.
+If the pane says the table is waiting, `/loudroll-table-retry` wakes the Game Master. If a player taps Pause (the red X), the table pauses until you run `/loudroll-table-unpause`; the round's timer waits too.
 
 The full walkthrough is in [docs/guides/host-with-friends.md](../docs/guides/host-with-friends.md).
 

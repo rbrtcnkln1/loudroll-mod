@@ -14,30 +14,32 @@ First do [Set up once](host-with-friends.md#set-up-once). No paid Claude plan? S
 
 ## Play
 
-1. In **Before you start**, press **Copy the invite link** and send it to your friends, with [the guide for friends](invited.md).
+The bar at the bottom of the screen always holds your next step, on a phone or a computer.
 
-![The Game Master screen's Before you start box, with Copy the invite link and Start the game](https://loudroll.com/guides/img/gm-start.webp "443x373")
+1. Under **Before you start**, press **Copy the invite link** and send it to your friends, with [the guide for friends](invited.md).
 
-2. Under **At the door**, press **Let in** beside each friend's name.
+![The bar at the bottom of the Game Master screen before the start, with Copy the invite link and Start the game](https://loudroll.com/guides/img/gm-start.webp "443x279")
 
-![The At the door box with a friend waiting and the Let in button marked](https://loudroll.com/guides/img/gm-door.webp "443x118")
+2. When a friend asks to join, their name appears in the bar. Press **Let in**.
 
-3. Press **Start the game**. Your opening appears on every screen and the first turn begins.
-4. Read what your friends do under **Round**.
+![A friend waiting in the bar, with the Let in button marked](https://loudroll.com/guides/img/gm-door.webp "415x67")
+
+3. Press **Start the game**. Your opening appears on every screen and the first turn begins. If someone is still waiting, you are asked first.
+4. What your friends do shows up in the bar.
 5. To get help, tap **A new place** (or type what you need and press **Ask**). Read the card. Press **Go there now** to show it.
 
 ![A card drafted by Claude for a new place, with the Go there now button marked](https://loudroll.com/guides/img/gm-card.webp "399x320")
 
-6. Say what happens: type under **Narrate** and press **Send**.
-7. Under **Round**, press **Open a round** to start their next turn. If it is greyed out, press **Resolve** first. Then repeat from step 4.
+6. Say what happens: type in the field in the bar, then press **Send and open round 2**. One press tells them and starts their next turn. If someone has not moved, press **Close the round** first. Then repeat from step 4.
+7. To offer your friends their next moves, press **Suggest moves** before you open the round, and type up to four, one per line. Left empty, they are not offered the same ones again.
 
 **To finish:** open **This table**, press **End the session**, then **Yes, end the session**.
 
 ## If something sticks
 
 - **Lost the Game Master screen:** type `/loudroll-table-gm link`.
-- **Claude is slow or at its limit:** the screen says so. Keep playing with **Narrate**.
-- **Someone tapped the red X:** the game is paused. Talk it through, then press **Resume** under **Safety**.
+- **Claude is slow or at its limit:** the screen says so. Keep playing with the field in the bar.
+- **Someone pressed the red Pause button:** the game is paused. Talk it through, then press **Resume** in the bar.
 - **Another evening:** type `/loudroll-table-gm link`. Your game is as you left it.
 - **Cost and limits:** 3 games free for everyone, then a Table Pass. See [pricing](https://loudroll.com/pricing).
 
@@ -45,7 +47,8 @@ First do [Set up once](host-with-friends.md#set-up-once). No paid Claude plan? S
 
 Nothing to install, and no AI unless you choose to use one.
 
-1. Open [Run your own game](https://loudroll.com/build) and press **Start from a sample**.
-2. Open step **Review and run**, tick **I'm 18 or older**, and press **Open a table and run it**.
-3. Your Game Master screen opens with the same **Before you start** box. Copy the link, let friends in, and press **Start the game**.
-4. After each turn, type under **Narrate**, press **Send**, then **Open a round** under **Round**.
+1. Open [Run your own game](https://loudroll.com/build). Under **First game? Run the sample story**, tick **I'm 18 or older** and press **Open my table**.
+2. Your Game Master screen opens with the same **Before you start** bar. Copy the link, let friends in, and press **Start the game**.
+3. After each turn, type what happens in the bar and press **Send and open round 2**.
+
+To write your own story, use the steps under the sample on the same page, then **Open a table and run it** on **Review and run**.

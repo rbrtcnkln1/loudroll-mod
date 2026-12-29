@@ -13,7 +13,7 @@ import type { Hand } from './handover'
 import type { TabletopPatch, TabletopRoll, TabletopWorld } from '../../types'
 import type { MysteryTableState } from '../hostmystery'
 import type { AutoState } from './autoflow'
-import { claimsOutcome } from '../vendor.js'
+import { claimsOutcome, wirePatch } from '../vendor.js'
 
 export const POLL_MS = 2000
 /** Between rounds with nobody waiting to be admitted there is nothing to hurry for; every poll is a billed relay request (S4). */
@@ -30,6 +30,8 @@ export const MAX_GAME_CHARS = 4000
 export type Outgoing = { key: string; events: HostEvent[]; worldSeq?: number }
 
 export type HostState = {
+  /** The friends have been sent a story: what the host was told, or the Game Master's opening (../story). */
+  told?: boolean
   v: 1
   relay: string
   campaignId: string
@@ -214,6 +216,7 @@ export class Host {
       if (page === 0) {
         s.ready = reply.ready ?? s.ready
         s.paused = reply.paused === true
+        this.takeDeadline(reply.round)
         this.closedByRelay = !!(s.round?.open && reply.round && reply.round.id === s.round.id && !reply.round.open)
         if (reply.safety && reply.safety.at > s.safetySeen && out) { s.safetySeen = reply.safety.at; out.safety = reply.safety.note }
       }
@@ -288,9 +291,16 @@ export class Host {
   /** Lifts a pause (an X-card, or the host's own). The relay emits the `safety` resume event for the players. */
   async resumeTable(): Promise<string> {
     if (!this.state.paused) return 'The table is not paused.'
-    await this.client.setPaused(false)
+    const { round } = await this.client.setPaused(false)
     this.state.paused = false
+    this.takeDeadline(round)
     return 'Table resumed. Players see the scene come back; keep clear of whatever caused the pause.'
+  }
+
+  /** A pause holds the round's timer on the relay: an open round's deadline is the relay's, not the one it opened with. */
+  private takeDeadline(round: RelayRound | null | undefined): void {
+    const mine = this.state.round
+    if (mine?.open && round?.open && round.id === mine.id) mine.deadline = round.deadline
   }
 
   /** Drops one buffered action (host approval) by its relay id or by player name. */
@@ -345,7 +355,7 @@ export class Host {
   queuePatch(patch: unknown, worldSeq: number, world: Pick<TabletopWorld, 'entities'>): void {
     const s = this.state
     const cite = claimsOutcome(patch as TabletopPatch, world as TabletopWorld) ? s.unusedRolls.splice(0, 10) : []
-    s.outbox.push({ key: `${s.campaignId}:p:${worldSeq}`, events: [{ type: 'patch', patch, ...(cite.length ? { rollIds: cite } : {}) }], worldSeq })
+    s.outbox.push({ key: `${s.campaignId}:p:${worldSeq}`, events: [{ type: 'patch', patch: wirePatch(patch), ...(cite.length ? { rollIds: cite } : {}) }], worldSeq })
   }
 
   /** Queues mode state every seat sees (a relay `game` event), e.g. the Tuckaway island view `{ tuckaway: IslandMsg }`. */

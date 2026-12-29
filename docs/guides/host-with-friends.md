@@ -65,7 +65,7 @@ That is all. After each turn Claude tells what happened and the next turn opens 
 - **A friend looks stuck:** they reload the page. The player keeps their place.
 - **The story is not moving:** type `/loudroll-table-retry`. Keep Claude Code open and your computer awake.
 - **Someone is slow:** the turn plays without them after 2 minutes. `/loudroll-table-round` plays it now.
-- **Someone tapped the red X:** the game is paused. Talk it through, then type `/loudroll-table-unpause`.
+- **Someone pressed the red Pause button:** the game is paused. Talk it through, then type `/loudroll-table-unpause`.
 - **Every other command:** `/loudroll-help`.
 
 ## Cost and limits
