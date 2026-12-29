@@ -36,6 +36,11 @@ export type AutoState = {
 export const SLOW_AFTER_MS = 30_000
 /** The default wait for a slow friend: after this the round is played with the actions in (the relay caps a timer at 600 s). */
 export const AUTO_ROUND_SECONDS = 120
+/**
+ * A round that ran out with no move gives the others this long after the first one. The relay moves its own timer by the same
+ * (relay/src/campaign.ts LATE_MOVE_MS), which is what the phones count down; this holds it against a relay that does not.
+ */
+export const LATE_MOVE_MS = 45_000
 /** A draft the host has not touched for this long is not typing (they walked away mid-sentence): it no longer holds the table. */
 export const TYPING_HOLD_MS = 15_000
 /** A hold shorter than this is not worth a line to the host (a quick keystroke, a short turn). */
@@ -105,6 +110,13 @@ function holdFor(s: HostSession, turn: boolean): string | null {
   return null
 }
 
+/** When the round's time is up. Every move came after the relay's timer: the others get LATE_MOVE_MS from the first one. */
+function endsAt(a: AutoState, r: RelayRound, buffered: RoundAction[]): number | null {
+  if (r.deadline === null) return null
+  const late = buffered.every(b => b.ts !== undefined && b.ts >= r.deadline!)
+  return late && a.firstAct?.round === r.id ? Math.max(r.deadline, a.firstAct.at + LATE_MOVE_MS) : r.deadline
+}
+
 /**
  * One step of the auto flow. Mutates only `a` (slow line bookkeeping); returns what to do. The caller runs at most one
  * relay or Game Master action per step.
@@ -117,7 +129,8 @@ export function autoStep(a: AutoState, inp: AutoInput): AutoStep {
     const waiting = waitingOn(inp)
     // Nobody acted: nothing to answer. A run-out timer or an all-ready table leaves it open (or, all ready, rolls it over).
     if (!inp.buffered.length) return inp.closedByRelay && !inp.session.limited ? { do: 'skip' } : { do: 'none', hold: null }
-    const due = waiting.length === 0 || inp.closedByRelay || (r.deadline !== null && inp.now >= r.deadline)
+    const end = endsAt(a, r, inp.buffered)
+    const due = waiting.length === 0 || inp.closedByRelay || (end !== null && inp.now >= end)
     if (due) {
       const hold = holdFor(inp.session, true)
       if (hold) return { do: 'none', hold }
@@ -125,7 +138,7 @@ export function autoStep(a: AutoState, inp: AutoInput): AutoStep {
     }
     if (a.firstAct?.round === r.id && inp.now - a.firstAct.at >= SLOW_AFTER_MS && a.slowNoted !== r.id) {
       a.slowNoted = r.id
-      const left = r.deadline !== null ? Math.max(0, Math.round((r.deadline - inp.now) / 1000)) : null
+      const left = end !== null ? Math.max(0, Math.round((end - inp.now) / 1000)) : null
       return { do: 'none', hold: null, slow: `Loudroll: round ${r.id} is waiting on ${names(waiting)}. /loudroll-table-round plays it now without them${left !== null ? `; it plays by itself in ${left} s` : ''}.` }
     }
     return { do: 'none', hold: null }

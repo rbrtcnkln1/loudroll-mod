@@ -223,7 +223,7 @@ export class Host {
       for (const a of actions) {
         s.lastActionId = Math.max(s.lastActionId, a.id)
         if (s.round && a.roundId === s.round.id && !s.buffered.some(b => b.id === a.id)) {
-          s.buffered.push({ id: a.id, seat: a.seat, name: a.name, text: String(a.text).slice(0, MAX_ACTION_CHARS * 6) })
+          s.buffered.push({ id: a.id, seat: a.seat, name: a.name, text: String(a.text).slice(0, MAX_ACTION_CHARS * 6), ts: a.ts })
           added++
         }
       }
