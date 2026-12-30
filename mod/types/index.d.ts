@@ -352,6 +352,8 @@ export type TabletopWorld = {
   drawRefused?: Record<string, number>
   /** The name (lower case) a refused thing had, so a new one under its id is tried again (#750). */
   drawRefusedFor?: Record<string, string>
+  /** The pieces and surfaces Claude gave a described place, by its name (drawnplace.ts, behind DRAW_PLACES). The host's own memory: never sent. */
+  drawnPlaces?: Record<string, { name: string; art?: PlaceArt; props: TabletopPropPlacement[] }>
   /** Set by a server with drawing switched on: a thing with no drawing whose name the game cannot draw shows as a paper cut-out. */
   drawAnything?: boolean
   /** `false`: set by a server that draws creatures only, so items and props keep their name cards (`DRAW_THINGS`). */
@@ -387,14 +389,14 @@ export type TabletopWorld = {
 
 /** A place minted during play: a built-in scene painter plus a name (and, with a game pack, the pack scene it re-skins). */
 export type TabletopPlace = { id: string; biome: TabletopBiome; name: string; from?: string; palette?: string; light?: TabletopLight; props?: TabletopPropPlacement[] }
-/** A character minted during play: a built-in body (and, with a game pack, the pack look it wears), a name and a one-line brief. */
-export type TabletopCastMember = { id: string; name: string; sprite: TabletopCharSprite; look?: string; brief?: string }
+/** A character minted during play: a built-in body (and, with a game pack, the pack look it wears), a name and a one-line brief. The board draws them from the brief, and friends get it without any part that tells a secret (openly.ts). */
+export type TabletopCastMember = { id: string; name: string; sprite: TabletopCharSprite; look?: string; /** What anybody can see of them. */ brief?: string; /** What only the Game Master knows. On the host's side alone: never sent (openly.ts). */ secret?: string }
 
 /** World growth: new places and characters, built only from parts the game already has. */
 export type TabletopDefine = {
   /** `from`: the pack scene it re-skins; `palette`: a pack seed palette (drawn when pack scenes are drawn; kept when promoted). */
   places?: { id: string; name: string; biome: TabletopBiome; from?: string; palette?: string; light?: TabletopLight; props?: TabletopPropPlacement[] }[]
-  npcs?: { id: string; name: string; sprite: TabletopCharSprite; look?: string; brief?: string }[]
+  npcs?: TabletopCastMember[]
 }
 
 export type TabletopPatchRecord = { seq: number; patch: TabletopPatch }

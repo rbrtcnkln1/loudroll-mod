@@ -11,10 +11,11 @@ import type { SpectatorLink } from './client'
 import type { Fetch, HostEvent, ReadyInfo, RelayRound, RollRecord, Seat } from './client'
 import type { Hand } from './handover'
 import type { TabletopPatch, TabletopRoll, TabletopWorld } from '../../types'
+import type { CastNote } from '../vendor.js'
 import type { MysteryTableState } from '../hostmystery'
 import { MAX_CUTS, withoutRefused } from './refused'
 import { waitingOn, wordsIn, type AutoState } from './autoflow'
-import { MAX_DEFINE, bagName, carried, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
+import { MAX_DEFINE, addNotes, castNotes, readNotes, withNotes, bagName, carried, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
 
 export const POLL_MS = 2000
 /** Between rounds with nobody waiting to be admitted there is nothing to hurry for; every poll is a billed relay request (S4). */
@@ -49,8 +50,15 @@ export type HostState = {
   draws?: true
   /** It draws creatures only: items and props keep their name cards (`DRAW_THINGS`, #688). */
   creaturesOnly?: true
+  /** It has described places dressed with drawn pieces (`DRAW_PLACES`, #688). An older relay never says so: off. */
+  places?: true
+  /** It reads a described place's whole drawing (#688). An older relay never says so, and gets its words: it would refuse the entire patch. */
+  placeArt?: true
   /** This table was handed to this host, who was a player: they keep that seat and are offered no second one. */
   tookOver?: true
+  /** The Game Master's own notes on people it made up, where friends get less (#776): kept at the relay for the host alone, so whoever takes the table over has them. `due`: not there yet. */
+  castNotes?: Record<string, CastNote>
+  castDue?: true
   v: 1
   relay: string
   campaignId: string
@@ -65,6 +73,8 @@ export type HostState = {
   round: RelayRound | null
   /** Words told since the last round closed: what friends have to read before they can answer (autoflow lateMoveMs). */
   tellingWords?: number
+  /** Private words sent so far: their keys. */
+  privateCount?: number
   /** Highest relay action id already read. */
   lastActionId: number
   /** Actions of the open round, as the relay sent them. */
@@ -114,6 +124,9 @@ export type PollResult = {
   safety: string | null
 }
 
+/** The relay has no such item, or will never take this one. */
+const noPlace = (e: unknown): boolean => e instanceof RelayError && (e.status === 404 || e.status === 400 || e.status === 413)
+
 export class Host {
   readonly client: RelayClient
   /** Supplies a fresh tier token for each heartbeat (tokens live 15 minutes), so a paid table doesn't lapse mid-session. Unset = free-tier host. */
@@ -154,7 +167,7 @@ export class Host {
 
 
   /** Adopts a table another host handed over (loudroll#23): redeems the one-time code for a NEW host token, reads the table's present, and starts a fresh invite. The caller loads `world` into the mod. Throws RelayError. */
-  static async take(fetch: Fetch, relayUrl: string, campaignId: string, code: string, now: number): Promise<{ host: Host; world: TabletopWorld; narration: string[] }> {
+  static async take(fetch: Fetch, relayUrl: string, campaignId: string, code: string, now: number): Promise<{ host: Host; world: TabletopWorld; narration: string[]; /** The table came without what the old Game Master alone knew about its people. */ notesLost?: true }> {
     const relay = normalizeRelayUrl(relayUrl)
     if (!relay) throw new Error('relay URL must be https://..., or http:// for localhost')
     if (!/^[a-f0-9]{24}$/.test(campaignId)) throw new Error('that is not a table id')
@@ -168,8 +181,15 @@ export class Host {
     try { const inv = await host.client.rotateInvite(); state.inviteUrl = inv.inviteUrl; state.inviteExpires = inv.inviteExpires } catch { /* /loudroll-table-invite rotates it later */ }
     try { heard(state, await host.client.claimLease(state.holder, true)) } catch { /* optional */ }
     try { state.seats = (await host.client.seats()).seats } catch { /* the first poll reads them */ }
-    const narration = (got.snapshot.recent ?? []).filter(r => r.type === 'narration' && typeof r.body?.text === 'string').map(r => String(r.body.text))
-    return { host, world: { ...got.snapshot.world, patches: [], active: true, title: got.title }, narration }
+    // The table itself has only what friends may see of the people in it: the old Game Master's own notes come from the host's item.
+    let world: TabletopWorld = got.snapshot.world, notesLost = false
+    try {
+      const notes = readNotes((await host.storedNotes()).stored.castNotes)
+      world = withNotes(world, notes)
+      if (Object.keys(notes).length) state.castNotes = notes
+    } catch (e) { notesLost = !noPlace(e) && !!Object.keys(world.cast ?? {}).length } // (an older relay never had any)
+    const narration = (got.snapshot.recent ?? []).filter(r => r.type === 'narration' && !r.to && typeof r.body?.text === 'string').map(r => String(r.body.text))
+    return { host, world: { ...world, patches: [], active: true, title: got.title }, narration, ...(notesLost ? { notesLost: true as const } : {}) }
   }
 
   /**
@@ -178,15 +198,18 @@ export class Host {
    * this host can keep watching. Refuses with a plain reason while a round is open. Throws RelayError (a mystery, a solo table
    * or an account table cannot change hands).
    */
-  async offerHandoff(): Promise<{ code: string; expires: number; watchUrl: string | null; heroLeaves?: boolean }> {
+  async offerHandoff(world?: Pick<TabletopWorld, 'cast'> | null): Promise<{ code: string; expires: number; watchUrl: string | null; heroLeaves?: boolean; /** What the Game Master alone knows about its people could not be put with the table. */ notesStay?: true }> {
     const s = this.state
     if (s.round?.open) throw new Error('A round is open. Resolve it first (/loudroll-table-round), then hand the table over.')
+    // All of them, once more: a table may have run since before they were noted.
+    this.noteCast([{ define: { npcs: Object.values(world?.cast ?? {}) } }])
+    const kept = await this.saveCast()
     const offer = await this.client.offerHandoff()
     if (!offer.code || typeof offer.expires !== 'number') throw new Error('the relay did not give a handoff code')
     if (!s.paused) { await this.client.setPaused(true, 'host handoff'); s.paused = true }
     let watchUrl: string | null = null
     try { watchUrl = (await this.client.mintSpectator()).spectatorUrl } catch { /* the code is what matters */ }
-    return { code: offer.code, expires: offer.expires, watchUrl, heroLeaves: offer.heroLeaves }
+    return { code: offer.code, expires: offer.expires, watchUrl, heroLeaves: offer.heroLeaves, ...(kept ? {} : { notesStay: true as const }) }
   }
   async cancelHandoff(): Promise<void> { await this.client.offerHandoff(true) }
   /** A shared read-only link for friends who just want to watch. */
@@ -218,6 +241,7 @@ export class Host {
       out.newActions = await this.drainActions(out)
       if (now - s.lastHeartbeat >= HEARTBEAT_MS) { await this.client.heartbeat(s.holder, this.tierToken?.(), this.pass?.(), this.hostHero?.()); s.lastHeartbeat = now }
       await this.flush()
+      await this.saveCast()
       s.errors = 0
       s.lastError = null
       s.nextPollAt = now + (s.round?.open || this.pending.length ? POLL_MS : IDLE_POLL_MS)
@@ -293,7 +317,7 @@ export class Host {
       for (const a of actions) {
         s.lastActionId = Math.max(s.lastActionId, a.id)
         if (s.round && a.roundId === s.round.id && !s.buffered.some(b => b.id === a.id)) {
-          s.buffered.push({ id: a.id, seat: a.seat, name: a.name, text: String(a.text).slice(0, MAX_ACTION_CHARS * 6), ts: a.ts })
+          s.buffered.push({ id: a.id, seat: a.seat, name: a.name, text: String(a.text).slice(0, MAX_ACTION_CHARS * 6), ts: a.ts, ...(a.private === true ? { private: true as const } : {}) })
           added++
         }
       }
@@ -438,6 +462,44 @@ export class Host {
     return { round, actions }
   }
 
+  private noteCast(patches: readonly unknown[]): void {
+    const more = castNotes(patches)
+    if (!Object.keys(more).length) return
+    this.state.castNotes = addNotes(this.state.castNotes, more)
+    this.state.castDue = true
+  }
+  /** The item only the host can read, asked for up to three times: one lost answer must not cost the notes. */
+  private async storedNotes(): Promise<{ version: number; stored: Record<string, unknown> }> {
+    for (let tries = 1; ; tries++) {
+      try {
+        const { version, state } = await this.client.hostNotes()
+        return { version, stored: state && typeof state === 'object' && !Array.isArray(state) ? state as Record<string, unknown> : {} }
+      } catch (e) { if (tries === 3 || noPlace(e)) throw e }
+    }
+  }
+  /**
+   * Puts those notes with the table, beside whatever else is in that item and together with the notes already there. It never holds up a
+   * round: a relay that cannot be reached is asked again with the next poll, one that has no such item never again. False: they are not there.
+   */
+  async saveCast(): Promise<boolean> {
+    const s = this.state
+    if (!s.castDue) return true
+    delete s.castDue // what is noted from here on is due again
+    for (let tries = 1; ; tries++) {
+      try {
+        const { version, stored } = await this.storedNotes()
+        s.castNotes = addNotes(readNotes(stored.castNotes), s.castNotes ?? {})
+        await this.client.saveHostNotes(version, { ...stored, castNotes: s.castNotes })
+        return true
+      } catch (e) {
+        if (noPlace(e)) return false
+        if (tries < 2) continue // somebody wrote in between, or an answer was lost
+        s.castDue = true
+        return false
+      }
+    }
+  }
+
   /**
    * Queues an applied world patch; the key carries the host world seq, so a retry never doubles it.
    * A patch that claims an outcome (hp change, an attack that lands) cites the rolls behind it, so the relay can keep a
@@ -448,9 +510,10 @@ export class Host {
    */
   queuePatch(patch: unknown, worldSeq: number, world: Pick<TabletopWorld, 'entities'>, rolls: readonly string[] = []): void {
     const s = this.state
-    const sent = forRelay(patch, s.draws === true)
+    const sent = forRelay(patch, s.draws === true, s.placeArt)
     if (sent === null) return
     const mine = s.unusedRolls.filter(id => rolls.includes(id)).slice(0, MAX_CITED)
+    this.noteCast([patch])
     const outcome = claimsOutcome(patch as TabletopPatch, world as TabletopWorld)
     const cite = outcome ? (mine.length ? mine : s.unusedRolls.slice(0, 1)) : []
     s.unusedRolls = s.unusedRolls.filter(id => !cite.includes(id))
@@ -462,9 +525,10 @@ export class Host {
     const pushes = boardPushes(world)
     if (!pushes.length) return false
     const s = this.state
+    this.noteCast(pushes.flat())
     // The relay does a key once, and refuses or takes a push whole: each has its own.
     pushes.forEach((patches, i) => {
-      const events: HostEvent[] = patches.flatMap(p => { const sent = forRelay(p, s.draws === true); return sent === null ? [] : [{ type: 'patch' as const, patch: sent }] })
+      const events: HostEvent[] = patches.flatMap(p => { const sent = forRelay(p, s.draws === true, s.placeArt); return sent === null ? [] : [{ type: 'patch' as const, patch: sent }] })
       if (events.length) s.outbox.push({ key: `${s.campaignId}:p:${world.seq}${i < pushes.length - 1 ? `:b${i}` : ''}`, events, worldSeq: world.seq })
     })
     if (s.draws) this.queueDrawings(world)
@@ -555,6 +619,13 @@ export class Host {
     this.state.outbox.push({ key: `${this.state.campaignId}:n:${key}`, events: [{ type: 'narration', text: capped }] })
   }
 
+  /** A word to one player: only that seat's screen gets it, live and when it comes back (the relay filters by seat). */
+  queuePrivate(seat: number, text: string): void {
+    const s = this.state
+    s.privateCount = (s.privateCount ?? 0) + 1
+    s.outbox.push({ key: `${s.campaignId}:w:${s.privateCount}`, events: [{ type: 'narration', text: text.slice(0, MAX_NARRATION_CHARS), to: [seat] }] })
+  }
+
   /** What of the board the relay would not take, in words. */
   private leftOut: string[] = []
   /** A whole change was turned down, and the relay named no part of it. */
@@ -618,7 +689,7 @@ export class Host {
       try {
         const res = await this.client.pushEvents(item.events, item.key, s.holder)
         // Every answer says whether drawings are kept, so switching them off reaches this table with the next push (#750).
-        if (typeof res.draws === 'boolean') { if (res.draws) s.draws = true; else delete s.draws; hearThings(s, res.things) }
+        if (typeof res.draws === 'boolean') { if (res.draws) s.draws = true; else delete s.draws; hearThings(s, res) }
         if (res.draw_limit) this.undrawn.push(...drawingsIn(item.events))
         s.relaySeq = Math.max(s.relaySeq, res.seq)
         if (item.worldSeq !== undefined) s.worldSeq = Math.max(s.worldSeq, item.worldSeq)
@@ -667,13 +738,17 @@ const passesPause = (item: Outgoing): boolean => item.events.every(ev => ev.type
 const onlyDraws = (ev: HostEvent): boolean => ev.type === 'patch' && Object.keys(ev.patch as object).length > 0 && Object.keys(ev.patch as object).every(k => k === 'drawings' || k === 'ready')
 
 /** Whether it draws items and props too: said with every "drawings are on" (#688). */
-function hearThings(s: HostState, things: boolean | undefined): void {
-  if (things === false) s.creaturesOnly = true
+function hearThings(s: HostState, said: { things?: boolean; places?: boolean; placeArt?: boolean }): void {
+  if (said.things === false) s.creaturesOnly = true
   else delete s.creaturesOnly
+  if (said.places === true) s.places = true
+  else delete s.places
+  if (said.placeArt === true) s.placeArt = true
+  else delete s.placeArt
 }
 /** What a lease says about the relay: whether it seats the host (#682), and whether it keeps drawings (#688), which it stops saying when off (#750). */
-function heard(s: HostState, lease: { hostHero?: boolean; drawings?: boolean; things?: boolean }): void {
-  hearThings(s, lease.things)
+function heard(s: HostState, lease: { hostHero?: boolean; drawings?: boolean; things?: boolean; places?: boolean; placeArt?: boolean }): void {
+  hearThings(s, lease)
   if (lease.hostHero) s.canPlay = true
   if (lease.drawings) s.draws = true
   else delete s.draws
@@ -687,9 +762,9 @@ export const drawingsIn = (events: readonly HostEvent[]): Undrawn[] =>
 /** Room for one push of drawings, under the relay's limit on a request body. */
 const DRAWING_PUSH_CHARS = 200_000
 
-/** A patch as it goes to a relay: where the relay keeps no drawings none is sent (#750), only that one comes off. Null: there was nothing else in it. */
-export function forRelay(patch: unknown, draws: boolean): unknown {
-  const wire = wirePatch(patch)
+/** A patch as it goes to a relay: where the relay keeps no drawings none is sent (#750), only that one comes off. `placeArt`: it reads a place's whole drawing. Null: there was nothing else in it. */
+export function forRelay(patch: unknown, draws: boolean, placeArt = false): unknown {
+  const wire = wirePatch(patch, placeArt)
   if (draws || onlyUndraws(wire)) return wire
   const bare = stripRawDrawings(wire) as Record<string, unknown>
   return Object.keys(bare).length || !Object.keys(wire as object).length ? bare : null

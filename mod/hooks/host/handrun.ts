@@ -1,10 +1,9 @@
 // Runs the change of a hosted table's Game Master (#254). ./handover.ts decides; this does it through `io`, which
 // register.tsx fills with the engine calls (they need its `$` and its guards around spawning and resuming the agent).
 
-import { summarize } from '../vendor.js'
 import type { TabletopWorld } from '../../types'
 import type { Host } from './host'
-import { adopt, giveUp, handbackFrom, handOf, handoverPrompt, handStep, isHandAgent, noteAnswer, NOTES_OFF, NOTES_REQUEST, notesAsked, noteWoken, oweAgain, startNotes, startWarm, swapDue } from './handover'
+import { adopt, giveUp, handbackFrom, handOf, handoverPrompt, handStep, isHandAgent, noteAnswer, NOTES_OFF, NOTES_REQUEST, notesAsked, noteWoken, oweAgain, startNotes, startWarm, swapDue, worldForGm } from './handover'
 
 /** What this needs to know of the table's Game Master (register.tsx's GmState). */
 export type GmView = { mode: 'agent' | 'main'; agentId: string | null; retry?: { prompt: string } | null; stalled?: boolean; lastRound: number }
@@ -98,7 +97,7 @@ export async function startNextGm(io: HandIo, turn: 0 | 1, e: AgentTurn): Promis
   try {
     const w = await io.world()
     if (!w) throw new Error('no world')
-    startWarm(hand, (await io.spawn(`Loudroll table, part ${hand.swaps + 2}`, handoverPrompt({ world: summarize(w), brief: w.brief, notes: step.notes, hand }))).agentId)
+    startWarm(hand, (await io.spawn(`Loudroll table, part ${hand.swaps + 2}`, handoverPrompt({ world: worldForGm(w), brief: w.brief, notes: step.notes, hand }))).agentId)
   } catch { giveUp(hand) }
   await io.save()
 }

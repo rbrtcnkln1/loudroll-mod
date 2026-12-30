@@ -17,7 +17,9 @@ Keep the page open. It says **Waiting** until your friend lets you in, then the 
 
 ## 3. Take your turn
 
-The story comes a piece at a time: press **Next** until the question is there. Pick an idea or type your own, then press **Act**. You should see **Your move is in**. Nothing to add? Press **Skip my turn**. Dice roll by themselves.
+The story comes a piece at a time: press **Next** until the question is there. Pick an idea or type your own, then press **Act**. You should see **Your move is in**. Your friends read your move when the round ends. A secret? Turn on **Only for the Game Master** under the box first: then they read only that your move is in, and the answer comes to you alone. The Game Master and the host can read it. The switch is off again for your next move.
+
+Nothing to add? Press **Skip my turn**. Dice roll by themselves.
 
 A small clock shows the time that is left, on the story pages too. If it says **Your friends are ready**, finish reading and move before it runs out, or the turn plays without you.
 

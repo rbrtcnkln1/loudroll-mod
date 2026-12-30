@@ -84,6 +84,8 @@ export type MirrorState = {
   draws?: boolean
   /** It draws creatures only: items and props keep their name cards (#688). */
   creaturesOnly?: boolean
+  /** The relay reads a described place's whole drawing (#688); else it gets the words. */
+  placeArt?: boolean
 }
 
 export type FlushResult = { pushed: number; resync: boolean; error: string | null; intents: MirrorIntent[]; /** Drawings the relay left out over its limit (#750). */ undrawn?: Undrawn[] }
@@ -104,7 +106,7 @@ export class Mirror {
     const m = new Mirror(fetch, {
       v: 1, relay, campaignId: made.campaignId, hostToken: made.hostToken, watchUrl: made.watchUrl, title: o.title,
       queue: [], inflight: null, singles: [], n: 0, nextAt: o.now, errors: 0, lastError: null, ended: null,
-      viewers: 0, viewersAt: o.now, holdSince: null, turnDone: false, urgent: false, opened: false, rejected: 0, needsSync: false, draws: made.draws === true, creaturesOnly: made.things === false,
+      viewers: 0, viewersAt: o.now, holdSince: null, turnDone: false, urgent: false, opened: false, rejected: 0, needsSync: false, draws: made.draws === true, creaturesOnly: made.things === false, placeArt: made.placeArt === true,
     })
     return m
   }
@@ -148,7 +150,7 @@ export class Mirror {
   }
   /** `placed` is the patch the world applied (the same one a hosted table sends). */
   queuePatch(patch: unknown): void {
-    const sent = forRelay(patch, this.state.draws === true) // resolved drawings go as words (wire.ts), and none where none is kept
+    const sent = forRelay(patch, this.state.draws === true, this.state.placeArt) // resolved drawings go as words (wire.ts), and none where none is kept
     if (sent !== null) this.push({ type: 'patch', patch: sent })
   }
   queueGame(data: unknown): void { this.push({ type: 'game', data }) }
@@ -224,6 +226,7 @@ export class Mirror {
             if (res.draws && !s.draws) s.needsSync = true // switched on: the page is sent the drawings it did not get
             s.draws = res.draws
             s.creaturesOnly = res.things === false
+            s.placeArt = res.placeArt === true
           }
           if (res.draw_limit) out.undrawn = drawingsIn(batch.events)
           if (res.resync === true) s.needsSync = true

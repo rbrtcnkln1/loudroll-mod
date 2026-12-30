@@ -2,7 +2,7 @@
 // implementation says what is drawn (packages/render drawcall); here it goes on the session's board and on to the friends.
 // No picture comes back: a plugin tool answers in text.
 
-import { CREATURES_ONLY, DRAW_DESCRIPTION, DRAW_MAX, DRAW_THINGS, DRAW_TRIES, aimDrawings, applyPatch, bagName, carried, countRefused, drawLimitSay, drawPatch, keepsCards, namedProps, parsePatch, propDrawing, propMeant, readDrawCall, stillCards, thingList, thingsAmong, undraw } from './vendor.js'
+import { CREATURES_ONLY, SET_PIECE, isSetPiece, DRAW_DESCRIPTION, DRAW_MAX, DRAW_THINGS, DRAW_TRIES, aimDrawings, applyPatch, bagName, carried, countRefused, drawLimitSay, drawPatch, keepsCards, namedProps, parsePatch, propDrawing, propMeant, readDrawCall, stillCards, thingList, thingsAmong, undraw } from './vendor.js'
 import type { DrawLimit, TabletopWorld } from './vendor.js'
 
 export const DRAW_TOOL = 'mcp__loudroll__loudroll_draw'
@@ -55,17 +55,20 @@ function drawnHere(world: TabletopWorld): { id: string; name: string }[] {
  * The host wants a drawing gone (#750): who it is, by id or name, and the world without it. It is not drawn again under that
  * name. With no name (or one that fits nobody drawn) the answer says who is drawn.
  */
-export function takeOff(world: TabletopWorld | null, who: string): { text: string } | { id: string; name: string; world: TabletopWorld; /** Null: only this screen shows it (the bag). */ patch: ReturnType<typeof undraw>['patch'] } {
+export function takeOff(world: TabletopWorld | null, who: string): { text: string } | { id: string; name: string; /** It is a piece of a dressed place: with its drawing it is gone, there is no name card. */ piece?: true; world: TabletopWorld; /** Null: only this screen shows it (the bag). */ patch: ReturnType<typeof undraw>['patch'] } {
   const drawn: { id: string; name: string }[] = world ? drawnHere(world) : []
   if (!world || !drawn.length) return { text: 'Nothing on the board is drawn by Claude right now.' }
   const q = who.trim().toLowerCase()
   const name = (e: { name: string }) => e.name.toLowerCase()
-  const fits = q ? [drawn.filter(e => e.id === q || name(e) === q), drawn.filter(e => name(e).includes(q))].find(l => l.length) ?? [] : []
-  if (fits.length !== 1) return { text: `Whose drawing? /loudroll-table-undraw <name>. Drawn now: ${drawn.map(e => e.name).join(', ')}.` }
+  // A piece of a dressed place goes by what it is: the words that make its size right and mark it as scenery are ours.
+  const shown = (e: { name: string }) => (isSetPiece(e.name) ? e.name.slice(0, -SET_PIECE.length) : e.name)
+  const plain = (e: { name: string }) => (isSetPiece(e.name) ? shown(e).replace(/^(huge|small) /, '') : e.name).toLowerCase()
+  const fits = q ? [drawn.filter(e => e.id === q || name(e) === q || plain(e) === q || shown(e).toLowerCase() === q), drawn.filter(e => name(e).includes(q))].find(l => l.length) ?? [] : []
+  if (fits.length !== 1) return { text: `Whose drawing? /loudroll-table-undraw <name>. Drawn now: ${drawn.map(shown).join(', ')}.` }
   const e = fits[0]!
   const off = undraw(world, e.id)
   const kept = { ...off.world, drawRefused: { ...off.world.drawRefused, [e.id]: DRAW_TRIES }, drawRefusedFor: { ...off.world.drawRefusedFor, [e.id]: name(e).trim() } }
-  return { id: e.id, name: e.name, world: kept, patch: off.patch }
+  return { id: e.id, name: shown(e), ...(isSetPiece(e.name) ? { piece: true as const } : {}), world: kept, patch: off.patch }
 }
 
 const CARD = 'The name card stays: this model does not draw. Carry on, and do not call loudroll_draw again.'

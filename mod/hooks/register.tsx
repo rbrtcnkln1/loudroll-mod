@@ -29,7 +29,7 @@ import { starterCase, STARTER_CASES } from './cases'
 import { accuse, boardLine, caseDigest, DETECTIVE_ID, isMystery, MYSTERY_PROMPT, mysteryTurn, mysteryTurnContext, newMysteryWorld, normalizeCase, notesText, parseAccusation, revealClues, sealCase, setSuspicion, validateCase } from './mystery'
 import {
   ACTIONS, mainRoll, openingScene, PLACEHOLDER_HERO, AS_MAX, BIOMES, CHAR_SPRITES, EMOTES, GAITS, GENTLE_MOODS, HEROES, ITEM_SPRITES, KITS, LAYOUTS, MAX_NOTES, MOODS, MOTION_ANCHORS, MOTION_BOBS, MOTION_BODIES, MOTION_FACES, MOTION_FEELS, MOTION_PACES, MOTION_PATHS, MOTION_SOUNDS, MOTION_TRAILS, PROPS, SCENE_LIGHTS, SEASONS, TIMES, WEATHERS, DEFAULT_SLEEP_TURNS, TICK_MS, VIEW_H, VIEW_W, applyPatch, autoPlace, placeReceipt, tuckawayArtMisuse, tuckawayArtFix, bedtimeAdvance, describeRoll, describeRolls, rollLabel, rollsOf, frameOf, goodnightWorld,
-  isBedtime, newSim, newWorld, redraws, worldCastLooks, parsePatch, stripRawDrawings, parseRoll, randomDie, render, rollPane as rollDice, SEAL_STALL_HINT, stepSim, syncSim, summarize, summarizeChange, textLines, boardPeople,
+  isBedtime, newSim, newWorld, openly, redraws, worldCastLooks, parsePatch, stripRawDrawings, parseRoll, randomDie, render, rollPane as rollDice, SEAL_STALL_HINT, stepSim, syncSim, summarize, summarizeChange, textLines, boardPeople,
 } from './vendor.js'
 import { GAME_PACK_IDS, MODE_PACKS, PackLoadError, builtinPack, growthBlock, loadPackText, packHudDecl, resolveDefine, sleepTurnsOf, storyPrompt, styleIdOf, titlesOf } from './vendor.js'
 import { buildRecap, recapLines, recapRoll } from './vendor.js'
@@ -44,6 +44,8 @@ import type { Campaign } from './vendor.js'
 import { createCommand, keepCommand, PACK_TOOL, PACK_TOOL_SPEC, servePack } from './create'
 import { COMMANDS, FRONT_COMMAND, GAMES, HELP_COMMAND, UPDATE_COMMAND, commandHelp, commandLine, startRoute } from './commands'
 import { createDrawGate, gateClock } from './draw'
+import { PLACE_EFFORT, PLACE_SYSTEM, placePatch, placePrompt, readPlace } from './drawplace'
+import { DRAW_CALLS_PER_TURN, DRAW_TRIES, dressedPlace, keepPieces, noteScene, rememberPlace, settlePieces } from './vendor.js'
 import { ASK_EFFORT, ASK_TIMEOUT_MS, ASK_TOKENS, askDrawings, askGroups, askRank, owedDrawings, plainName, type AskIO, type Owed } from './drawask'
 import { DRAW_TOOL, DRAW_TOOL_SPEC, drawsIn, serveDraw, takeOff, type DrawIO } from './drawtool'
 import { stripMechanics, stripMetaNotes, stripStaging } from './narration'
@@ -93,7 +95,7 @@ import type { PerfTurn } from './perf'
 import { createUsageMeter, usageHelpText, usageHudText } from './usage'
 import { LEAN_DROPPED_ATTACHMENTS, LEAN_DROPPED_SECTIONS, leanBlocks, leanDeferral, leanOn } from './lean'
 import { isCompactUnsupported, isRecapRequest, RECAP_EVERY, RECAP_IDLE_MS, RECAP_MAX, recapInstructions, recapRequest, splitForRecap } from './recap'
-import { handbackFrom, handOf, recentBlock } from './host/handover'
+import { handbackFrom, handOf, recentBlock, worldForGm } from './host/handover'
 import { handAnswered, handNotice, handTick, handTurn, handWake, startNextGm } from './host/handrun'
 import type { HandIo } from './host/handrun'
 import { DM_AGENT_TYPE, GAME_TOOLS, gmTools, LOCKED_REASON, REPORT_REFUSED, lockdownDecision } from './host/lockdown'
@@ -308,7 +310,7 @@ async function stallIfSilent($: EngineInterface, round: number, after: string): 
  * The story of this turn is with the players: what came in and still stands as a name card is drawn now, in
  * requests of its own (./drawask): creatures, and props and items unless the relay draws creatures only. Never awaited by a turn or a round: what goes wrong leaves the name card.
  */
-async function drawOwed($: EngineInterface, agentId: unknown, story: string): Promise<void> {
+async function drawOwed($: EngineInterface, agentId: unknown, story: string, begun: (requests: number) => void): Promise<void> {
   const table = async () => { const h = await getHost($); return h && !h.state.ended ? h.state : null }
   const at = (await table())?.campaignId ?? null, game = (await getWorld($))?.title
   const cardsOn = async (w: TabletopWorld) => boardCards(w, { words: worldCastLooks(w), things: await drawsThings($) })
@@ -333,18 +335,85 @@ async function drawOwed($: EngineInterface, agentId: unknown, story: string): Pr
   const io: AskIO = {
     draw: drawIo($, agentId),
     open,
-    about: async o => { const w = await getWorld($); return { brief: w?.cast?.[o.id]?.brief, place: w?.scene.name } },
+    about: async o => { const w = await getWorld($); return { brief: openly(w?.cast?.[o.id]?.brief ?? ''), place: w?.scene.name } }, // never the secret: friends see the drawing (#776)
     complete: async (system, prompt) => $.model.complete({ model, system, prompt, effort: ASK_EFFORT, maxTokens: ASK_TOKENS, timeoutMs: ASK_TIMEOUT_MS }),
     again: async (o, sent) => owedArt.again(o, sent, await $.clock.now()),
   }
   const log = (detail: string) => obsReport($, now, [{ kind: 'observer', severity: 'info', detail: detail.slice(0, 300) }])
   const groups = askGroups(owedArt.take(o => waits(cards, now, o), clock, askRank(now, story)))
+  begun(groups.length)
   const later = owedArt.left()
   if (later.length) void log(`drawings that wait for the next story: ${later.map(o => o.id).join(', ')}`)
   await Promise.all(groups.map(async group => {
     const went = await askDrawings(io, group, story).catch(err => Object.fromEntries(group.map(o => [o.id, `failed: ${String((err as Error)?.message ?? err)}`])))
     for (const [id, how] of Object.entries(went)) if (how !== 'drawn') void log(`drawing of ${id}: ${how}`)
   }))
+}
+/**
+ * Whether the table hosted here has described places dressed with pieces Claude draws (the relay's `DRAW_PLACES`, #688). Said with
+ * the lease, so from the table's first moment, and with every push. A game played alone has none.
+ */
+async function drawsPlaces($: EngineInterface): Promise<boolean> {
+  const s = await hostSnapshot($)
+  return !!s && !s.ended && s.places === true
+}
+/** How often each place of this session was asked for: one that got no answer is asked for once more, after a later story. */
+const placeAsks = new Map<string, number>()
+const PLACE_ASKS_MAX = 2
+/**
+ * The story of this turn is with the players: the described place they stand in gets its pieces now, in one request of its own (./drawplace).
+ * Never awaited by a turn or a round; whatever goes wrong leaves the place as its words drew it. `waiting`: the calls that what
+ * came in with the story may still take.
+ */
+async function drawPlace($: EngineInterface, agentId: unknown, story: string, waiting: number): Promise<void> {
+  if (!(await drawsPlaces($))) return
+  const table = async () => { const h = await getHost($); return h && !h.state.ended ? h.state : null }
+  const at = (await table())?.campaignId ?? null, now = await getWorld($)
+  if (!now) return
+  /** Still the same place in the same game, bare and in play. */
+  const open = async (w: TabletopWorld | null): Promise<boolean> => {
+    const t = await table()
+    return !!w?.active && w.title === now.title && w.scene.name === now.scene.name && (t?.campaignId ?? null) === at && !(t?.paused && !t.offline)
+      && drawsIn(w) && !!w.scene.art && !w.scene.chunk && !dressedPlace(w, w.scene.name) && (await drawsOn($)) && (await drawsThings($))
+  }
+  const model = await callerModel($, agentId), key = `${at ?? ''}|${now.title}|${now.scene.name}`, asked = placeAsks.get(key) ?? 0
+  if (keepsCards(model) || asked >= PLACE_ASKS_MAX || !(await open(now))) return
+  const log = (detail: string) => obsReport($, now, [{ kind: 'observer', severity: 'info', detail: `place ${now.scene.name}: ${detail}`.slice(0, 300) }])
+  placeAsks.set(key, PLACE_ASKS_MAX) // nobody asks beside it
+  const over = drawCalls.takePlace(await $.clock.now(), waiting)
+  if (over) { placeAsks.set(key, asked); return void log(`not asked: over the limit for this ${over}`) }
+  const r = await $.model.complete({ model, system: PLACE_SYSTEM, prompt: placePrompt({ name: now.scene.name, look: now.scene.art!.said, story }), effort: PLACE_EFFORT, maxTokens: ASK_TOKENS, timeoutMs: ASK_TIMEOUT_MS })
+    .catch((err: unknown) => ({ isAnswered: false as const, reason: String((err as Error)?.message ?? err) }))
+  if (!r.isAnswered) { placeAsks.set(key, asked + 1); return void log(`no answer (${r.reason})`) }
+  const answer = readPlace(r.text)
+  const how = await worldOp($, async () => {
+    const before = await getWorld($)
+    if (!before || !(await open(before))) { placeAsks.set(key, asked); return 'no longer wanted' }
+    const made = placePatch(before, answer), parsed = made ? parsePatch(made) : null
+    if (!parsed) return 'nothing to show'
+    const applied = parsed.ok ? applyPatch(before, parsed.patch) : parsed
+    if (!parsed.ok || !applied.ok) return `refused: ${applied.ok ? '' : applied.errors[0]}`
+    const next = rememberPlace(before, applied.world)
+    await setWorld($, next)
+    const h = await getHost($)
+    if (h && !h.state.ended) {
+      h.queuePatch(parsed.patch, next.seq, before)
+      await saveHost($)
+      void flushSoon($)
+    } else mirrorDo(m => m.queuePatch(parsed.patch))
+    return ''
+  })
+  if (how) void log(how)
+  if (answer.refused.length) void log(`pieces left out: ${answer.refused.join('; ')}`)
+}
+/** What the story named comes first, then the place it is in. They run side by side, unless the first alone may use up what one turn has. */
+async function drawAll($: EngineInterface, agentId: unknown, story: string): Promise<void> {
+  let begun: (requests: number) => void = () => {}
+  const started = new Promise<number>(r => { begun = r })
+  const first = drawOwed($, agentId, story, begun).catch(() => undefined).finally(() => begun(0))
+  let calls = (await started) * DRAW_TRIES
+  if (calls >= DRAW_CALLS_PER_TURN) { await first; calls = 0 }
+  await drawPlace($, agentId, story, calls + owedArt.left().length)
 }
 /** The model a tool call came from: the Game Master agent's own where it is one, else the session's. Unknown reads as ''. */
 async function callerModel($: EngineInterface, agentId: unknown): Promise<string> {
@@ -850,6 +919,7 @@ async function undrawCommand($: EngineInterface, who: string): Promise<string> {
   const { patch } = off
   if (patch && h && !h.state.ended) { sent = await hostOp(() => h.sendUndraw(patch, off.id, off.world.seq)); await saveHost($) }
   else if (patch) mirrorDo(m => { m.queuePatch(patch); m.flushSoon() })
+  if (off.piece) return `The ${off.name} is gone from this place${sent ? '' : ' here, and goes from the friends\' screens as soon as the game server answers'}. Claude does not draw it again.`
   return `The drawing of ${off.name} is off${sent ? '' : ' here, and goes from the friends\' screens as soon as the game server answers'}. Its name card stays, and Claude does not draw it again.`
 }
 
@@ -1072,7 +1142,7 @@ const isWarmupReply = (text: string) => text.trim().length <= 40 && /^\W*ready\b
 /** /loudroll-table-host in agent mode: start the GM agent now, inside the host command's hook, so every later round can just message it. */
 async function startGmAtHost($: EngineInterface, w: TabletopWorld, opening = false): Promise<boolean> {
   try {
-    const { agentId, model } = await spawnGm($, 'Loudroll table', `Current world:\n${summarize(w)}\n${briefBlock(w.brief) ? `${briefBlock(w.brief)}\n` : ''}\n${opening ? GM_OPENING : GM_WARMUP}`)
+    const { agentId, model } = await spawnGm($, 'Loudroll table', `Current world:\n${worldForGm(w)}\n${briefBlock(w.brief) ? `${briefBlock(w.brief)}\n` : ''}\n${opening ? GM_OPENING : GM_WARMUP}`)
     await patchGm($, () => ({ agentId, model, warming: true, opening, stalled: false }))
     return true
   } catch (err) {
@@ -1107,7 +1177,7 @@ export async function wakeGm($: EngineInterface, prompt: string, roundId: number
       if (!delivered) {
         if (!canSpawn) throw new Error('the agent is not running, and only a command can start it')
         const w = await getWorld($)
-        const sp = await spawnGm($, `Loudroll round ${roundId}`, [`Current world:\n${w ? summarize(w) : '(empty)'}`, recentBlock(handOf(h.state)), prompt].filter(Boolean).join('\n\n'))
+        const sp = await spawnGm($, `Loudroll round ${roundId}`, [`Current world:\n${w ? worldForGm(w) : '(empty)'}`, recentBlock(handOf(h.state)), prompt].filter(Boolean).join('\n\n'))
         agentId = sp.agentId
         model = sp.model
       }
@@ -1925,7 +1995,7 @@ const WORLD_SCHEMA = {
       description: 'Grow the world: mint new places and characters from parts the game already has (at most 4 each per patch). They are saved with the campaign; use a place with scene {place: id} and a character with an entity patch using its id plus x, y.',
       properties: {
         places: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, from: { type: 'string', description: 'A scene the game has (a built-in biome, or a scene id of the game pack).' }, palette: { type: 'string', description: 'Optional: one of the game pack\'s seed palettes.' }, light: { type: 'string', enum: [...SCENE_LIGHTS] }, props: { type: 'array', description: 'Like scene.props; kept for every visit.' } }, required: ['id', 'name', 'from'] } },
-        npcs: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, look: { type: 'string', description: 'A body or a look the game has.' }, brief: { type: 'string', description: 'One line, up to 160 characters.' } }, required: ['id', 'name', 'look'] } },
+        npcs: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, look: { type: 'string', description: 'A body or a look the game has.' }, brief: { type: 'string', description: 'What anybody can see: body, clothes, what they carry openly. Friends\' screens draw from it. Up to 160 characters.' }, secret: { type: 'string', description: 'What only you know: a secret, a plan, who they really are. Never sent to players. Up to 160 characters.' } }, required: ['id', 'name', 'look'] } },
       },
     },
     entities: {
@@ -2019,15 +2089,19 @@ const WORLD_SCHEMA = {
   },
 } as { type: 'object'; properties: Record<string, unknown> }
 
+/** Only at a hosted table whose friends may send a move "Only for the Game Master" (0.26.0): a solo game never pays for it. */
+const PRIVATE_SCHEMA = { type: 'array', maxItems: 4, description: 'A word to one player alone, for a move marked private: [{seat, text}]. Only that player reads it; everything else in this call is seen by all. After the dice: never in a call with roll.', items: { type: 'object', properties: { seat: { type: 'integer' }, text: { type: 'string' } }, required: ['seat', 'text'] } }
+
 async function registerTools($: EngineInterface) {
   const w = await getWorld($)
   const profile = profileOf(w, { filePack: !!w && !!filePackOf(w) })
+  const schema = worldSchemaFor(WORLD_SCHEMA, profile, PROPS, GENTLE_MOODS)
   await $.tool.register({
     name: 'loudroll_world',
     isDeferred: false,
     description:
       'Game Master tool: change the pixel world shown in the Loudroll pane (scene, entities moving on the 16x10 grid: x 0-15 left to right, y 0-9 top to bottom; attacks, speech bubbles, hp, log). Call it every turn something visible changes. The patch is applied atomically; on error nothing changes and the reason is returned. Returns what changed (loudroll_look reads the whole world).',
-    inputSchema: worldSchemaFor(WORLD_SCHEMA, profile, PROPS, GENTLE_MOODS),
+    inputSchema: !isIsland(w) && !isMystery(w) && (await hostLive($)) ? { ...schema, properties: { ...schema.properties, private: PRIVATE_SCHEMA } } : schema,
   })
   await $.tool.register({
     name: 'loudroll_roll',
@@ -2563,7 +2637,8 @@ async function handoffCommand($: EngineInterface, arg: string): Promise<CommandO
       await hostOp(() => h.cancelHandoff())
       return { text: 'Handoff cancelled: the code no longer works. /loudroll-table-unpause resumes the table.' }
     }
-    const o = await hostOp(() => h.offerHandoff())
+    const w = await getWorld($)
+    const o = await hostOp(() => h.offerHandoff(w))
     await saveHost($)
     $.ui.invalidate('ui.render')
     const mins = Math.max(1, Math.round((o.expires - Date.now()) / 60_000))
@@ -2571,6 +2646,7 @@ async function handoffCommand($: EngineInterface, arg: string): Promise<CommandO
       `Handoff ready for ${mins} minutes. The table is paused. Send this line, in a private message, to the player who will host:`,
       takeLine(h, o.code),
       'They need Claude Code with the Loudroll mod. It works once. When they take over, your host token stops working and your pane shows the table as ended; they can resume it with /loudroll-table-unpause.',
+      o.notesStay ? 'What the Game Master keeps secret about its people could not be put with the table. Try /loudroll-table-handoff again in a minute, or tell the new host yourself.' : '',
       o.heroLeaves ? 'The table is full, so your own hero goes back to the Game Master when they take over.' : '',
       o.watchUrl ? `To keep watching, open ${viewLink(o.watchUrl, h.state.relay, DEFAULT_RELAY)} (read-only).` : '',
       'Changed your mind? /loudroll-table-handoff cancel',
@@ -2617,6 +2693,7 @@ async function takeCommand($: EngineInterface, arg: string): Promise<CommandOut>
   return { text: [
     `You are now hosting "${w.title}" (${h.state.relay}). The old host's token no longer works.`,
     `The board and the story so far came with the table; your world description (/loudroll-table-world) did not, so set it again if you had one.${w.log.length ? '' : ' No narration came across, so tell the Game Master where the story stands.'}`,
+    taken.notesLost ? 'What the last Game Master kept secret about its people did not come across. Ask the old host, and tell your Game Master.' : '',
     h.state.paused ? 'The table is still paused: /loudroll-table-unpause resumes it when everyone is ready.' : '',
     h.state.inviteUrl ? (copied ? 'A new invite link is copied and shown in the pane.' : 'A new invite link is in the pane.') : '/loudroll-table-invite makes a new invite link.',
     mode === 'agent' ? (gmStarted ? 'The Game Master runs as a sandboxed agent with only the game tools.' : 'The Game Master agent could not be started; /loudroll-table-retry starts it.') : 'Fallback mode: this session is the Game Master.',
@@ -3395,7 +3472,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     }
     return {
       text: `Resumed "${back.title}".`,
-      context: [`The player resumed the Loudroll campaign "${back.title}". You are the Game Master again. Current world:\n${summarize(back)}\nRecap the story so far in two sentences from the log and ask what they do.`],
+      context: [`The player resumed the Loudroll campaign "${back.title}". You are the Game Master again. Current world:\n${worldForGm(back)}\nRecap the story so far in two sentences from the log and ask what they do.`],
       answer: 'Recap the story so far.',
       story: 'opening',
     }
@@ -3594,7 +3671,41 @@ const MAX_EXTRA_PATCHES = 3
  * model calls instead of three. A rejected first patch keeps the roll (resend without `roll`); a rejected later patch
  * leaves the earlier ones applied and says so.
  */
+/** The words for one player alone (`private` in a loudroll_world call), sent to that seat. What it did, in one line for the Game Master. */
+async function tellPrivately($: EngineInterface, raw: unknown): Promise<string> {
+  let list = raw
+  if (typeof list === 'string') try { list = JSON.parse(list) } catch { /* refused below */ }
+  const h = await getHost($)
+  if (!h || h.state.ended) return 'private: NOT sent, no friends are at this table.'
+  if (h.state.paused) return 'private: NOT sent, the table is paused. Say nothing more about what was going on.'
+  const seated = h.players.filter(p => p.status === 'active' && !p.spectator)
+  const lines: string[] = []
+  for (const item of (Array.isArray(list) ? list : [list]).slice(0, 4)) {
+    const { seat, text } = (isPlain(item) ? item : {}) as { seat?: unknown; text?: unknown }
+    const to = seated.find(p => p.seat === Number(seat))
+    const words = typeof text === 'string' ? stripRoundHeader(stripMechanics(stripStaging(stripMetaNotes(text)))) : ''
+    if (!to || !words) { lines.push(`private: NOT sent, ${to ? 'text is empty' : `nobody sits in seat ${String(seat).slice(0, 12)} (seats: ${seated.map(p => p.seat).join(', ')})`}. Send {private: [{seat, text}]} again; never put it in the story.`); continue }
+    h.queuePrivate(to.seat, words)
+    ;(handOf(h.state).aside ??= []).push(`(only seat ${to.seat} read this: ${words})`)
+    lines.push(`private: sent to seat ${to.seat} alone. The others know nothing of it.`)
+  }
+  await saveHost($)
+  void flushSoon($)
+  return lines.join('\n')
+}
+
 export async function serveWorld($: EngineInterface, input: Record<string, unknown>, agentId?: unknown): Promise<{ deny: string } | { result: string }> {
+  // Taken out before anything else reads the call, so these words can reach no board, log or patch.
+  if (!Object.hasOwn(input, 'private')) return serveBoard($, input, agentId)
+  const { private: words, ...board } = input
+  // The dice of this call are not known yet, so words sent with them can only be a guess or a filler: a friend once read "Placeholder".
+  const line = board.roll === undefined ? await tellPrivately($, words) : 'private: NOT sent, because this call rolled dice you had not seen. Send {private: [{seat, text}]} now, without a roll, with what the dice mean for that player.'
+  if (!Object.keys(board).length) return /^private: NOT/m.test(line) ? { deny: line } : { result: line }
+  const res = await serveBoard($, board, agentId)
+  return 'deny' in res ? { deny: `${res.deny}\n${line}` } : { result: `${res.result}\n${line}` }
+}
+
+async function serveBoard($: EngineInterface, input: Record<string, unknown>, agentId?: unknown): Promise<{ deny: string } | { result: string }> {
   // What is clearly meant is put right before anything is read, so the dice and the damage see the same patch the board gets.
   const mended: string[] = []
   const json = mendJson(input)
@@ -3867,10 +3978,13 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   if (artFix.note) { parsed.patch = artFix.patch; parsed.notes = [...(parsed.notes ?? []), artFix.note] }
   const wrongArt = tuckawayArtMisuse(world, parsed.patch)
   if (wrongArt) return { deny: `Patch rejected, nothing changed:\n- ${wrongArt}` }
+  // Back at a place that has pieces of its own: they come with it (#688, prototype).
+  const wordsWin = await drawsPlaces($), told = parsed.patch
+  if (wordsWin) parsed.patch = keepPieces(world, parsed.patch)
   const { clue: _found, ...asked } = parsed.patch
   void _found
   if (Object.keys(asked).length) {
-    const fits = applyPatch(world, autoPlace(world, asked, { floor: true }).patch)
+    const fits = applyPatch(world, autoPlace(world, asked, { floor: true, wordsWin }).patch)
     const part = fits.ok ? null : applicable(world, asked)
     if (part?.changed && part.patch && !part.left.some(l => l.place)) {
       // A figure already named is not named again for what that left it without.
@@ -3898,7 +4012,9 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   const { clue: _clue, ...body } = parsed.patch
   void _clue
   const hasBody = Object.keys(body).length > 0
-  const placed = hasBody ? autoPlace(await walkedWorld($, world), body, { floor: true }) : { patch: body, notes: [] as string[], rules: [] as string[], drew: [] as string[] }
+  const walked = hasBody ? await walkedWorld($, world) : world
+  const placed = hasBody ? autoPlace(walked, body, { floor: true, wordsWin }) : { patch: body, notes: [] as string[], rules: [] as string[], drew: [] as string[] }
+  if (wordsWin && hasBody) placed.patch = settlePieces(walked, placed.patch)
   const applied = hasBody ? applyPatch(world, placed.patch) : { ok: true as const, world, notes: [] as string[] }
   if (applied.ok && clues) {
     const found = revealClues(applied.world, clues)
@@ -3916,7 +4032,7 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   }
   void obsReport($, world, detectLamplightPatch(world, parsed.patch))
   // A Lamplight story turn (or a mystery's case-clock tick) counts when the story moves (the first patch after the player spoke), not on every message.
-  let next = applied.world
+  let next = wordsWin ? noteScene(told, applied.world) : applied.world
   if (isBedtime(next) || isMystery(next)) {
     try {
       const ts = await read($, turnRef)
@@ -4251,7 +4367,7 @@ export const register: Register = on => {
       } else if (!h && !e.agentId && answered) storyOut = true
     } catch { /* narration lost for this turn; the world patches still went out */ }
     // From a timer, so that neither this turn nor the round waits for a drawing.
-    if (storyOut) { const story = [...(drew?.told.map(t => t.text) ?? []), answer].join('\n'); $.clock.after(0, () => { void drawOwed($, e.agentId, story).catch(() => undefined) }) }
+    if (storyOut) { const story = [...(drew?.told.map(t => t.text) ?? []), answer].join('\n'); $.clock.after(0, () => { void drawAll($, e.agentId, story).catch(() => undefined) }) }
     if (!e.agentId) {
       const kind = storyTurn
       storyTurn = null
@@ -4446,7 +4562,7 @@ export const register: Register = on => {
           update($, recapRef, r => { recap = r; return { ...r, turns: r.turns + 1, fresh: false } }),
         ])
         // The first turn after a recap gets the whole map once: the summary is prose and the world tool now answers with diffs.
-        if (recap.fresh) extra.push(`After the story recap, the world now:\n${summarize(w)}`)
+        if (recap.fresh) extra.push(`After the story recap, the world now:\n${worldForGm(w)}`)
         if (isBedtime(w)) {
           const prev = await read($, turnRef)
           await update($, turnRef, () => ({ armed: true, counted: false, meta: prev.armed && !prev.counted ? prev.meta + 1 : 0 }))
