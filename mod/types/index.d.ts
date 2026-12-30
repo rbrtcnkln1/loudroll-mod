@@ -342,6 +342,12 @@ export type TabletopWorld = {
   drawings?: Record<string, TabletopDrawing>
   /** Things drawn before they appear: entity id -> drawing id, worn as soon as an entity with that id is placed. */
   drawnAhead?: Record<string, string>
+  /** The name (lower case) each thing had while it wore its drawing, so an id used again for someone else does not take it. */
+  drawnFor?: Record<string, string>
+  /** The seq before the current run of patches that only drew; absent after any other patch. See `staleBase`. */
+  drawnSince?: number
+  /** How often the draw tool has refused each id in a game played in one session (#688): twice, and its name card stays. */
+  drawRefused?: Record<string, number>
   /** Set by a server with drawing switched on: a thing with no drawing whose name the game cannot draw shows as a paper cut-out. */
   drawAnything?: boolean
   /** Lamplight bedtime state: story turns taken, the sleep timer, and whether the closing has begun (the pane fades to night). */
@@ -425,6 +431,8 @@ export type TabletopActionPatch = {
   as?: string
   /** Wait for the previous action in this patch to land. */
   then?: boolean
+  /** A spell or blow that missed (#747). `parsePatch` carries it on as the act's `as` phrase (`isMissed`). */
+  miss?: boolean
 }
 
 export type TabletopPatch = {
@@ -753,7 +761,7 @@ declare module 'claude-code' {
       /** Lamplight turn in progress: armed when the player speaks, counted when a world patch lands. */
       turn: { armed: boolean; counted: boolean; meta: number }
       /** A player's turn that owes the board one visible change (#393): armed when they speak, ticked by a board-changing patch. */
-      beat: { pending: boolean; patched: boolean }
+      beat: { pending: boolean; patched: boolean; thrown?: { who?: string; label: string; to?: string; hit?: boolean; told?: true; id?: string; damageId?: string }[] }
       /** The lean game session (#254): /loudroll-lean off, and the state the engine's cached answers were last invalidated for. */
       lean: { off: boolean; applied: boolean }
       /** #560: the last 20 turns' timeline for /loudroll-perf (hooks/perf.ts): times and tool names only, never the player's words. */

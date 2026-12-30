@@ -100,7 +100,7 @@ export class RelayClient {
     return this.req('POST', this.c('/heartbeat'), { ...(holder ? { holder } : {}), ...(tierToken ? { tierToken } : {}), ...(pass ? { pass } : {}), ...(hostHero !== undefined ? { hostHero } : {}) })
   }
   /** Claims the Game Master seat. `takeover` is the host's explicit hand-over from another client. */
-  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number; /** This table can seat its host too (#682). Missing on an older relay. */ hostHero?: boolean }> {
+  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number; /** This table can seat its host too (#682). Missing on an older relay. */ hostHero?: boolean; /** Drawings are switched on there (#688). */ draws?: boolean }> {
     return this.req('POST', this.c('/gm/lease'), { holder, ...(takeover ? { takeover: true } : {}) })
   }
   releaseLease(holder: string): Promise<{ released: boolean }> { return this.req('POST', this.c('/gm/lease'), { holder, release: true }) }

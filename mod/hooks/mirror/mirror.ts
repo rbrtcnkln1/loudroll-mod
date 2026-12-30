@@ -9,7 +9,7 @@
 import { normalizeRelayUrl, RelayClient, RelayError } from '../host/client'
 import type { SpectatorLink } from '../host/client'
 import type { Fetch, HostEvent, RollRecord } from '../host/client'
-import { newRollId, rollRecord, syncPatch } from '../host/host'
+import { drawingPatches, newRollId, rollRecord, syncPatch } from '../host/host'
 import type { TabletopRoll, TabletopWorld } from '../../types'
 import { wirePatch } from '../vendor.js'
 
@@ -157,7 +157,7 @@ export class Mirror {
     this.state.needsSync = false
     const p = syncPatch(world)
     // (the hosted table's "The table opens to friends." line is not true of a solo game)
-    if (p) { const { log: _log, ...rest } = p as typeof p & { log?: unknown }; this.queuePatch(rest); this.flushSoon() }
+    if (p) { const { log: _log, ...rest } = p as typeof p & { log?: unknown }; this.queuePatch(rest); for (const d of drawingPatches(world)) this.queuePatch(d); this.flushSoon() }
   }
   /** The library and build state the page draws when no game is on screen (`{ front }`): the newest one wins, and it goes out at once. */
   queueFront(front: unknown, o: { urgent?: boolean } = {}): void {

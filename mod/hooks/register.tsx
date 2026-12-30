@@ -28,12 +28,14 @@ import type { MysteryDifficulty, TabletopMode, TabletopPatch, TabletopRoll, Tabl
 import { starterCase, STARTER_CASES } from './cases'
 import { accuse, boardLine, caseDigest, DETECTIVE_ID, isMystery, MYSTERY_PROMPT, mysteryTurn, mysteryTurnContext, newMysteryWorld, normalizeCase, notesText, parseAccusation, revealClues, sealCase, setSuspicion, validateCase } from './mystery'
 import {
-  ACTIONS, attackHits, mainRoll, openingScene, PLACEHOLDER_HERO, AS_MAX, BIOMES, CHAR_SPRITES, EMOTES, GAITS, GENTLE_MOODS, HEROES, ITEM_SPRITES, KITS, LAYOUTS, MAX_NOTES, MOODS, MOTION_ANCHORS, MOTION_BOBS, MOTION_BODIES, MOTION_FACES, MOTION_FEELS, MOTION_PACES, MOTION_PATHS, MOTION_SOUNDS, MOTION_TRAILS, PROPS, SCENE_LIGHTS, SEASONS, TIMES, WEATHERS, DEFAULT_SLEEP_TURNS, TICK_MS, VIEW_H, VIEW_W, applyPatch, autoPlace, placeReceipt, tuckawayArtMisuse, tuckawayArtFix, bedtimeAdvance, describeRoll, describeRolls, rollLabel, rollsOf, frameOf, goodnightWorld,
-  isBedtime, newSim, newWorld, redraws, worldCastLooks, parsePatch, stripRawDrawings, parseRoll, randomDie, render, rollPane as rollDice, SEAL_STALL_HINT, stepSim, syncSim, summarize, summarizeChange, textLines,
+  ACTIONS, mainRoll, openingScene, PLACEHOLDER_HERO, AS_MAX, BIOMES, CHAR_SPRITES, EMOTES, GAITS, GENTLE_MOODS, HEROES, ITEM_SPRITES, KITS, LAYOUTS, MAX_NOTES, MOODS, MOTION_ANCHORS, MOTION_BOBS, MOTION_BODIES, MOTION_FACES, MOTION_FEELS, MOTION_PACES, MOTION_PATHS, MOTION_SOUNDS, MOTION_TRAILS, PROPS, SCENE_LIGHTS, SEASONS, TIMES, WEATHERS, DEFAULT_SLEEP_TURNS, TICK_MS, VIEW_H, VIEW_W, applyPatch, autoPlace, placeReceipt, tuckawayArtMisuse, tuckawayArtFix, bedtimeAdvance, describeRoll, describeRolls, rollLabel, rollsOf, frameOf, goodnightWorld,
+  isBedtime, newSim, newWorld, redraws, worldCastLooks, parsePatch, stripRawDrawings, parseRoll, randomDie, render, rollPane as rollDice, SEAL_STALL_HINT, stepSim, syncSim, summarize, summarizeChange, textLines, boardPeople,
 } from './vendor.js'
 import { GAME_PACK_IDS, MODE_PACKS, PackLoadError, builtinPack, growthBlock, loadPackText, packHudDecl, resolveDefine, sleepTurnsOf, storyPrompt, styleIdOf, titlesOf } from './vendor.js'
 import { buildRecap, recapLines, recapRoll } from './vendor.js'
-import { cardNote } from './vendor.js'
+import { cardNote, keepsCards } from './vendor.js'
+import { claims, figureOf, foldPatches, markStrikes, rollsFor, splitClaims, verdict } from './vendor.js'
+import type { Thrown } from './vendor.js'
 import { DEFAULT_TABLE_RATING, ratingFloorLine, stripRoundHeader } from './vendor.js'
 import type { Feedback, LoadedPack, RecapRoll } from './vendor.js'
 import { campaignPrompt, campaignTableSettings, campaignWorld, helpLine, lookOf, nextProgress, pictureCampaign, startProgress, stepStates, validateCampaign } from './vendor.js'
@@ -42,6 +44,7 @@ import type { Campaign } from './vendor.js'
 import { createCommand, keepCommand, PACK_TOOL, PACK_TOOL_SPEC, servePack } from './create'
 import { COMMANDS, FRONT_COMMAND, GAMES, HELP_COMMAND, UPDATE_COMMAND, commandHelp, commandLine, startRoute } from './commands'
 import { createDrawGate, gateClock } from './draw'
+import { DRAW_TOOL, DRAW_TOOL_SPEC, drawsIn, serveDraw, type DrawIO } from './drawtool'
 import { stripMechanics, stripMetaNotes, stripStaging } from './narration'
 import { SOUND_STORE_KEY, musicCommand, interactiveEntrypoint, knowsSession, setInteractive, soundCommand, soundHold, soundRelease, soundStep, soundStop } from './sound'
 import { STORY_KEY, noteTelling, storySoFar } from './story'
@@ -70,7 +73,7 @@ import { ISLAND_TITLES, ISLAND_TOOL_DESCRIPTION, ISLAND_TOOL_SCHEMA, islandActio
 import { RelayError, hostFailureText, normalizeRelayUrl } from './host/client'
 import { PASS_REUSE_MS, computerLabel, fetchHostPass, linkText, needsLink, parseAccount, pollLink, prepareHost, siteForRelay, startLink, writePrivate, type Account } from './host/account'
 import { briefBlock, cleanBrief, displayName } from './host/escape'
-import { Host, syncPatch } from './host/host'
+import { Host, drawingPatches, syncPatch } from './host/host'
 import { TYPING_HOLD_MS, autoLine, autoOf, autoStep, noteHold } from './host/autoflow'
 import type { AutoState, HostSession } from './host/autoflow'
 import { Mirror, PUSH_MS as MIRROR_PUSH_MS, viewLink, type MirrorIntent } from './mirror/mirror'
@@ -118,7 +121,10 @@ const toolsRef = atom({ plugin: 'loudroll', key: 'toolsFor' } as const, null as 
 const obsRef = atom({ plugin: 'loudroll', key: 'observer' } as const, { enabled: true, recent: [] as LogLine[], briefTs: '' })
 /** The Lamplight turn in progress: armed when the player speaks, counted when the story actually moves (a world patch). */
 /** Whether a turn the player started has changed the board yet (#393): armed by their message, ticked by a patch, checked when the turn completes. */
-const beatRef = atom({ plugin: 'loudroll', key: 'beat' } as const, { pending: false, patched: false, moved: false, acted: [] as string[] })
+/** `thrown`: what this turn's (hosted: this round's) dice said (#755), for the updates that tell of it: which blows missed, and which rolls an update cites. */
+const beatRef = atom({ plugin: 'loudroll', key: 'beat' } as const, { pending: false, patched: false, moved: false, acted: [] as string[], thrown: [] as Thrown[] })
+const thrownNow = async ($: EngineInterface): Promise<Thrown[]> => (await read($, beatRef)).thrown ?? []
+const setThrown = ($: EngineInterface, f: (was: Thrown[]) => Thrown[]) => update($, beatRef, s => ({ ...s, thrown: f(s.thrown ?? []) }))
 const turnRef = atom({ plugin: 'loudroll', key: 'turn' } as const, { armed: false, counted: true, meta: 0 })
 /** Whether the character HUD band above the prompt is shown (/loudroll-hud on|off). Default on. */
 const hudRef = atom({ plugin: 'loudroll', key: 'hudOn' } as const, true)
@@ -170,6 +176,12 @@ function thingsLine(w: TabletopWorld): string[] {
   return names.length ? [`Things: ${names.join(', ')}`] : []
 }
 
+/** The characters on the board for the same alt text (#740): the lines above it name the heroes and the foes only. */
+function charactersLine(w: TabletopWorld): string[] {
+  const { characters } = boardPeople(w)
+  return characters.length ? [`Characters: ${characters.join(', ')}`] : []
+}
+
 let sim: Sim = newSim()
 let timer: { cancel: () => void } | null = null
 let lastStep = 0
@@ -203,6 +215,18 @@ async function showsCutOuts($: Ctx): Promise<boolean> {
     try { paperOn = (await $.env.get('LOUDROLL_DRAW_ANYTHING')) === '1' } catch { paperOn = false }
   }
   return paperOn
+}
+/** Whether drawing is on for this game (#688): a hosted table goes by its relay's switch, a solo game by this session's. */
+async function drawsOn($: EngineInterface): Promise<boolean> {
+  const s = await hostSnapshot($)
+  return s && !s.ended ? s.draws === true : showsCutOuts($)
+}
+/** The model a tool call came from: the Game Master agent's own where it is one, else the session's. Unknown reads as ''. */
+async function callerModel($: EngineInterface, agentId: unknown): Promise<string> {
+  try {
+    if (agentId) { const m = (await getGm($)).model; if (m) return m }
+    return await $.session.model()
+  } catch { return '' }
 }
 /** The relay a new solo mirror is made on: env var LOUDROLL_RELAY_URL when set (e.g. `http://localhost:8787` for a playtest that must not touch production), else production. A set but unusable value is returned as-is so `Mirror.create` refuses it (never a silent fallback to production). */
 export async function mirrorRelayUrl($: Ctx): Promise<string> {
@@ -440,7 +464,7 @@ async function registerGm($: EngineInterface, title: string, w: TabletopWorld | 
       name: 'gm',
       description: 'Loudroll Game Master for a hosted table. Started by the Loudroll plugin only.',
       prompt: gmAgentPrompt(w, title),
-      tools: [...gmTools(isIsland(w))],
+      tools: [...gmTools(isIsland(w), drawsIn(w) && (await drawsOn($)))],
       omitClaudeMd: true,
       maxTurns: 16,
     })
@@ -763,6 +787,7 @@ export async function resolveAndWake($: EngineInterface, inHook = false): Promis
   const w = await getWorld($)
   const { prompt, count, roundId } = await hostOp(() => h.resolveRound(w?.brief, w))
   await saveHost($)
+  await setThrown($, () => [])
   const island = isIsland(w)
   if (island) { try { await hostOp(() => h.openRound(ISLAND_ROUND_SECONDS, false)); await saveHost($) } catch { /* /loudroll-table-round opens one */ } }
   if (island && count === 0) { $.ui.invalidate('ui.render'); return `Round ${roundId} closed with no actions; a fresh one is open.` }
@@ -1532,7 +1557,7 @@ async function beatCheck($: EngineInterface, narration: string): Promise<void> {
   try {
     const beat = await read($, beatRef)
     if (!beat.pending) return
-    await update($, beatRef, () => ({ pending: false, patched: false, moved: false, acted: [] as string[] }))
+    await update($, beatRef, s => ({ pending: false, patched: false, moved: false, acted: [] as string[], thrown: s.thrown ?? [] }))
     const w = await getWorld($)
     // Lamplight keeps its own count: an out-of-character message there must not move the story (META_NOTE).
     if (!w?.active || isBedtime(w) || (await hostLive($))) return
@@ -1677,6 +1702,7 @@ const WORLD_SCHEMA = {
           target: { type: 'string' },
           element: { type: 'string', enum: ['fire', 'purple', 'ice', 'lightning', 'holy'], description: 'Spell colour for a cast (also accepted as "color"). Default: mage purple, cleric holy, else arcane blue.' },
           emote: { type: 'string', enum: [...EMOTES] },
+          miss: { type: 'boolean' },
           as: { type: 'string', maxLength: AS_MAX, description: 'How, in a few words: "tiptoes behind the barrels". What the board cannot show comes back as not shown yet.' },
           then: { type: 'boolean', description: 'Wait for the action before it to land (cause, then reaction).' },
           move: { type: 'object', description: MOVE_HELP },
@@ -1766,6 +1792,8 @@ async function registerTools($: EngineInterface) {
       },
     },
   })
+  // Where drawing is on, the Game Master may draw what it invents (#688); elsewhere the tool is not there at all.
+  if (drawsIn(w) && (await drawsOn($))) await registerSpec($, DRAW_TOOL_SPEC, false)
   await $.tool.register({
     name: 'loudroll_case',
     isDeferred: deferToolOutsideMode('case', profile),
@@ -2201,6 +2229,8 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
   }
   const sync = syncPatch(w)
   if (sync) h.queuePatch(sync, w.seq, { entities: [] }) // the relay's world starts empty, so nothing in the sync is an outcome
+  // A saved game's drawings go with it (#688), where the relay keeps them.
+  if (sync && h.state.draws) for (const d of drawingPatches(w)) h.queuePatch(d, w.seq, { entities: [] })
   h.state.worldSeq = w.seq
   // Friends read the opening before their first move, so it goes out with the board: the same one the host was told.
   const opening = mystery || isIsland(w) ? [] : await openingFor($, w)
@@ -3274,43 +3304,191 @@ const MAX_EXTRA_PATCHES = 3
  * model calls instead of three. A rejected first patch keeps the roll (resend without `roll`); a rejected later patch
  * leaves the earlier ones applied and says so.
  */
-export async function serveWorld($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+export async function serveWorld($: EngineInterface, input: Record<string, unknown>, agentId?: unknown): Promise<{ deny: string } | { result: string }> {
   const { roll, patches, ...first } = input
-  if (roll === undefined && patches === undefined) return servePatch($, input)
-  let rolled = ''
+  if (roll === undefined && patches === undefined) return servePatch($, input, agentId)
+  let dice: Throws | undefined
+  let needed = ''
   let branched: Record<string, unknown> | undefined
   if (roll !== undefined) {
     if (typeof roll !== 'object' || roll === null || Array.isArray(roll)) return { deny: 'roll must be an object like {"die": 20, "modifier": 2, "label": "Pip picks the lock"}' }
-    const { dc: rawDc, pass: passPatch, fail: failPatch, ...dice } = roll as Record<string, unknown>
-    const r = await serveRoll($, dice.damage !== undefined && typeof rawDc === 'number' ? { ...dice, dc: rawDc } : dice)
+    const { dc: rawDc, pass: passPatch, fail: failPatch, ...rest } = roll as Record<string, unknown>
+    const usable = typeof rawDc === 'number' && (rest.damage !== undefined || (Number.isInteger(rawDc) && rawDc >= 1 && rawDc <= 40))
+    const r = await throwDice($, usable ? { ...rest, dc: rawDc } : rest)
     if ('deny' in r) return r
-    rolled = r.result
+    dice = r
     // With a dc, the patch that matches the result lands after the main one (the model cannot know the number when it writes the call).
-    const rolledWorld = await getWorld($)
-    const total = (rolledWorld ? mainRoll(rolledWorld) : undefined)?.total // the main roll is first; `also` rolls are the foes' and never decide the outcome (#550)
+    const total = r.rolls[0]?.total // the main roll is first; `also` rolls are the foes' and never decide the outcome (#550)
     const branch = typeof rawDc === 'number' && typeof total === 'number' ? (total >= rawDc ? passPatch : failPatch) : undefined
     if (branch && typeof branch === 'object' && !Array.isArray(branch)) branched = branch as Record<string, unknown>
-    if (typeof rawDc === 'number' && typeof total === 'number') rolled += ` Needed ${rawDc}: ${total >= rawDc ? 'success' : 'failure'}.`
+    if (typeof rawDc === 'number' && typeof total === 'number') needed = ` Needed ${rawDc}: ${total >= rawDc ? 'success' : 'failure'}.`
   }
   const extra = Array.isArray(patches) ? patches.slice(0, MAX_EXTRA_PATCHES) : []
-  if (patches !== undefined && !Array.isArray(patches)) return { deny: `${rolled ? `${rolled}\n` : ''}patches must be a list of patches; nothing changed.` }
-  const list = [...(Object.keys(first).length > 0 || (extra.length === 0 && !branched) ? [first] : []), ...(branched ? [branched] : []), ...extra]
+  const badList = patches !== undefined && !Array.isArray(patches)
+  const written = badList ? [] : [...(Object.keys(first).length > 0 || (extra.length === 0 && !branched) ? [first] : []), ...(branched ? [branched] : []), ...extra]
+  const world = await getWorld($)
+  // An update that was only a guess at what the dice would do is nothing now, and must not hold up the ones after it.
+  const list = world && dice?.blows.length ? written.map(p => {
+    const kept = diceOwnHp(p, world, dice!.blows)
+    if (p === branched) branched = kept as Record<string, unknown> // still the roll's own part below, also when a guess was taken out of it
+    return kept
+  }).filter(p => !isPlain(p) || Object.keys(p).length > 0) : written
+  // One call is one outcome (#755): what its updates claim goes out as one update where it can, because one roll backs one outcome.
+  const beats: unknown[] = []
+  for (const p of list) {
+    const last = beats.at(-1)
+    // A chained patch that changes the health of someone the dice strike in this call is a beat of its own (a potion after the blow).
+    const after = world && dice && p !== branched && isPlain(p) && Array.isArray(p.entities) && p.entities.some(e => isPlain(e) && e.hp !== undefined && dice!.blows.some(b => struck(b.to, world.entities)?.id === e.id))
+    const one = world && beats.length && !after && claimsOn(last, world) && claimsOn(p, world) ? foldPatches(last as TabletopPatch, p as TabletopPatch) : null
+    if (one) beats[beats.length - 1] = one
+    else beats.push(p)
+  }
+  // The damage the dice did goes out in the first update, with the blow that did it.
+  const bare = beats.length === 0 || (beats.length === 1 && isPlain(beats[0]) && Object.keys(beats[0]).length === 0)
+  const joined = world && dice?.blows.length && !bare && isPlain(beats[0]) ? withDamage(beats[0] as TabletopPatch, world, dice.blows) : null
+  const told = (lines: string[]) => (dice ? `${dice.text}${lines.length ? `\n${lines.join('\n')}` : ''}${needed}${dice.tidied}` : '')
+  let rolled = ''
+  if (dice && !joined) rolled = told(await settleDamage($, dice.blows, bare))
+  const struckHere = joined?.before.length ? await settleDamage($, joined.before, false) : []
+  if (badList) return { deny: `${rolled ? `${rolled}\n` : ''}patches must be a list of patches; nothing changed.` }
   const lines: string[] = rolled ? [rolled] : []
-  for (const [i, patch] of list.entries()) {
+  for (const [i, patch] of beats.entries()) {
     if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) { lines.push(`Patch ${i + 1} is not an object; it and the ones after it were not applied.`); break }
-    if (Object.keys(patch).length === 0 && rolled) break // a roll on its own
-    const res = await servePatch($, patch as Record<string, unknown>)
+    if (Object.keys(patch).length === 0 && dice) break // a roll on its own
+    const res = await servePatch($, (i === 0 && joined ? joined.patch : patch) as Record<string, unknown>, agentId)
+    if (i === 0 && joined) {
+      // Refused, or the patch itself brings or still moves whoever was struck: the damage goes out by itself.
+      rolled = told('deny' in res ? [...struckHere, ...await settleDamage($, dice!.blows.filter(b => !joined.before.includes(b)), false)] : [...struckHere, ...joined.lines, ...await settleDamage($, joined.after, false)])
+      lines.push(rolled)
+    }
     if ('deny' in res) {
       if (i === 0) return { deny: `${rolled ? `${rolled}\n(The roll above stands; resend the patch without roll.)\n` : ''}${res.deny}` }
       lines.push(`Patch ${i + 1} not applied (the ones before it were):\n${res.deny}`)
       break
     }
-    lines.push(list.length > 1 ? `Patch ${i + 1}: ${res.result}` : res.result)
+    lines.push(beats.length > 1 ? `Patch ${i + 1}: ${res.result}` : res.result)
   }
   return { result: lines.join('\n') }
 }
 
-async function servePatch($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** Whether a patch as the model wrote it reads, and claims an outcome on this board. */
+const claimsOn = (raw: unknown, world: TabletopWorld): boolean => { const p = isPlain(raw) ? parsePatch(raw) : null; return !!p?.ok && claims(p.patch, world) }
+
+/** One blow a roll with a damage part struck: `dmg` is what the damage die said, null for a miss. */
+type Blow = { to: string; dmg: number | null }
+
+/** Who a blow is for: by id or name, or the first of several who share it. */
+const struck = (to: string, all: TabletopWorld['entities']) => all.find(e => e.id === figureOf(to, all)) ?? all.find(e => e.name?.toLowerCase() === to.trim().toLowerCase())
+
+/**
+ * What the dice take is theirs: lower hp the model wrote for a target before they fell is a guess, and is left out (#755). Higher hp is
+ * no guess at a wound but a heal in the same beat: it stands, and the blow comes off it.
+ */
+function diceOwnHp(raw: unknown, world: TabletopWorld, blows: readonly Blow[]): unknown {
+  if (!isPlain(raw) || !Array.isArray(raw.entities)) return raw
+  const theirs = new Map(blows.map(b => struck(b.to, world.entities)).filter(e => e?.hp !== undefined).map(e => [e!.id, e!.hp!]))
+  if (!theirs.size) return raw
+  const entities = raw.entities.flatMap(e => {
+    if (!isPlain(e) || !theirs.has(e.id as string) || e.hp === undefined || (e.hp as number) > theirs.get(e.id as string)!) return [e]
+    const { hp: _hp, ...rest } = e
+    return Object.keys(rest).length > 1 ? [rest] : []
+  })
+  const { entities: _all, ...rest } = raw
+  return entities.length ? { ...rest, entities } : rest
+}
+
+/** Who each hit struck and what is left of them. */
+function damageDone(world: Pick<TabletopWorld, 'entities'>, blows: readonly Blow[]): { id: string; name: string; was: number; hp: number }[] {
+  const out: { id: string; name: string; was: number; hp: number }[] = []
+  for (const b of blows) {
+    if (b.dmg === null) continue
+    const t = struck(b.to, world.entities)
+    if (!t || t.hp === undefined) continue
+    const had = out.find(x => x.id === t.id)
+    if (had) had.hp = Math.max(0, had.hp - b.dmg)
+    else out.push({ id: t.id, name: t.name ?? t.id, was: t.hp, hp: Math.max(0, t.hp - b.dmg) })
+  }
+  return out
+}
+const unhurt = (world: Pick<TabletopWorld, 'entities'>, blows: readonly Blow[]): string[] => blows.flatMap(b => {
+  const t = struck(b.to, world.entities)
+  return b.dmg !== null && (!t || t.hp === undefined) ? [`${b.to} has no hp on the board, so ${b.dmg} damage was NOT applied: patch their hp yourself.`] : []
+})
+const hpLine = (d: { name: string; was: number; hp: number }) => `${d.name} hp ${d.was} -> ${d.hp}${d.hp === 0 ? ' (down)' : ''}: already applied; do not patch this hp.`
+
+/**
+ * A patch with the damage of its own call in it (#755). `after`: blows that land right behind it, in an update of their own: on
+ * someone this very patch brings (who is seen to arrive, then to be hurt), and those that fell someone who still acts or speaks
+ * in it (the fallen can do neither). `before`: with a change of place, blows on those who are here now; they land where they were struck.
+ */
+function withDamage(patch: TabletopPatch, world: TabletopWorld, blows: readonly Blow[]): { patch: TabletopPatch; lines: string[]; before: Blow[]; after: Blow[] } | null {
+  const parsed = parsePatch(patch)
+  if (!parsed.ok) return null
+  const { scene, go } = parsed.patch
+  if (go || scene?.biome || scene?.place || scene?.recipe) {
+    const here = blows.filter(b => struck(b.to, world.entities))
+    return { patch, lines: [], before: here, after: blows.filter(b => !here.includes(b)) }
+  }
+  const sent = parsed.patch.entities ?? []
+  const board = { entities: [...world.entities.map(e => ({ ...e, ...sent.find(p => p.id === e.id) })), ...sent.filter(p => !world.entities.some(e => e.id === p.id))] as TabletopWorld['entities'] }
+  const last = new Set([...(parsed.patch.actions ?? []), ...(parsed.patch.say ?? [])].map(a => a.id))
+  const done = damageDone(board, blows)
+  const later = new Set(done.filter(d => (d.hp === 0 && last.has(d.id)) || world.entities.find(e => e.id === d.id)?.hp === undefined).map(d => d.id))
+  const now = done.filter(d => !later.has(d.id))
+  const entities = [...(Array.isArray(patch.entities) ? patch.entities : [])]
+  for (const d of now) {
+    const at = entities.findIndex(e => e?.id === d.id)
+    if (at < 0) entities.push({ id: d.id, hp: d.hp })
+    else entities[at] = { ...entities[at]!, hp: d.hp }
+  }
+  return {
+    patch: entities.length ? { ...patch, entities } : patch,
+    lines: [...now.map(hpLine), ...unhurt(board, blows)],
+    before: [],
+    after: blows.filter(b => later.has(struck(b.to, board.entities)?.id ?? '')),
+  }
+}
+
+/**
+ * The hp comes off through the normal patch path (cited to its rolls on a hosted table), so the model sends no hp patch for it.
+ * `alone`: nothing else follows in this call. Otherwise only the damage roll is cited: the attack roll is behind the blow itself,
+ * which the model still has to put on the board.
+ */
+async function settleDamage($: EngineInterface, blows: readonly Blow[], alone: boolean): Promise<string[]> {
+  const world = await getWorld($)
+  if (!world || !blows.length) return []
+  const done = damageDone(world, blows)
+  const lines = unhurt(world, blows)
+  if (!done.length) return lines
+  const thrown = await thrownNow($)
+  const behind = thrown.filter(t => t.hit && t.to && done.some(d => d.id === struck(t.to!, world.entities)?.id))
+  const cite = behind.flatMap(t => [...(alone && t.id ? [t.id] : []), ...(t.damageId ? [t.damageId] : [])])
+  const res = await servePatch($, { entities: done.map(d => ({ id: d.id, hp: d.hp })) }, undefined, cite)
+  return [...('deny' in res ? done.map(d => `The hp change for ${d.name} was rejected (${res.deny.split('\n').pop()}): patch it yourself, ${d.was} -> ${d.hp}.`) : done.map(hpLine)), ...lines]
+}
+
+/** What `loudroll_draw` needs of this session (./drawtool). */
+const drawIo = ($: EngineInterface, agentId: unknown): DrawIO => ({
+  on: () => drawsOn($),
+  model: () => callerModel($, agentId),
+  world: () => getWorld($),
+  keep: async (next, patch, before) => {
+    await setWorld($, next)
+    if (!Object.keys(patch.drawings).length) return // only the count of refusals changed
+    const sent = parsePatch(patch)
+    if (!sent.ok) return
+    const h = await getHost($)
+    if (h && !h.state.ended) {
+      h.queuePatch(sent.patch, next.seq, before)
+      await saveHost($)
+      void flushSoon($)
+    } else mirrorDo(m => m.queuePatch(sent.patch))
+  },
+})
+
+/** `cite`: the rolls a hosted table's update stands on, when the caller knows better than the dice's own record. */
+async function servePatch($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[]): Promise<{ deny: string } | { result: string }> {
   const world = await getWorld($)
   let clueText = ''
   if (!world || !world.active) {
@@ -3325,7 +3503,7 @@ async function servePatch($: EngineInterface, input: Record<string, unknown>): P
     input = r.raw
   }
   // Switched off, a drawing is not kept either (#688), the same as on the servers.
-  const parsed = parsePatch((await showsCutOuts($)) ? input : stripRawDrawings(input))
+  const parsed = parsePatch((await drawsOn($)) ? input : stripRawDrawings(input))
   if (!parsed.ok) {
     void obsReport($, world, [{ kind: 'patch-rejected', severity: 'warn', detail: `patch rejected: ${parsed.errors.join('; ').slice(0, 300)}` }])
     return { deny: `Patch rejected, nothing changed:\n- ${parsed.errors.join('\n- ')}\nCurrent world (fix it from this, one resend):\n${summarize(world)}` }
@@ -3341,13 +3519,24 @@ async function servePatch($: EngineInterface, input: Record<string, unknown>): P
   if (artFix.note) { parsed.patch = artFix.patch; parsed.notes = [...(parsed.notes ?? []), artFix.note] }
   const wrongArt = tuckawayArtMisuse(world, parsed.patch)
   if (wrongArt) return { deny: `Patch rejected, nothing changed:\n- ${wrongArt}` }
+  // The dice know which blows missed (#755), so the board says MISS for those, and never for one that landed.
+  const thrown = await thrownNow($)
+  const marked = markStrikes(parsed.patch, world, thrown)
+  parsed.patch = marked.patch
+  // A hosted table's relay refuses an outcome (hp change, a hit) with no roll behind it, so that part is held back here and the
+  // Game Master rolls first; everyone who walks, arrives or speaks goes out (#755).
+  let heldBack = ''
+  if (hosting && !hosting.state.ended && hosting.missingRoll(parsed.patch, world)) {
+    const { rest, held, shown } = splitClaims(parsed.patch, world, thrown)
+    if (!rest && !held.length && shown.length) return { result: `Nothing to change: ${shown.join('; ')} is told already, its damage is on the board. Roll nothing for it; go on.` }
+    if (!rest) return { deny: 'Patch rejected, nothing changed:\n- this patch changes hp or claims a hit, and the table has no unused roll to back it. Add a roll part to this same call ({"roll": {"die": 20, "modifier": 2, "label": "Pip attacks"}, ...}) or call loudroll_roll first (the relay rolls the dice), then send the patch.' }
+    parsed.patch = rest
+    if (held.length) heldBack = `Held back, no unused roll behind it: ${held.join('; ')}. The rest is on the board; send only that again, with a roll part.`
+    else if (shown.length) heldBack = `Not sent again: ${shown.join('; ')}. Its damage is on the board already; roll nothing for it.`
+  }
   const { clue: _clue, ...body } = parsed.patch
   void _clue
   const hasBody = Object.keys(body).length > 0
-  // A hosted table's relay refuses an outcome (hp change, a hit) with no roll behind it, so refuse it here and let the Game Master roll first.
-  if (hosting && !hosting.state.ended && hasBody && hosting.missingRoll(body, world)) {
-    return { deny: 'Patch rejected, nothing changed:\n- this patch changes hp or claims a hit, and the table has no unused roll to back it. Add a roll part to this same call ({"roll": {"die": 20, "modifier": 2, "label": "Pip attacks"}, ...}) or call loudroll_roll first (the relay rolls the dice), then send the patch.' }
-  }
   const placed = hasBody ? autoPlace(world, body, { floor: true }) : { patch: body, notes: [] as string[], rules: [] as string[], drew: [] as string[] }
   const applied = hasBody ? applyPatch(world, placed.patch) : { ok: true as const, world, notes: [] as string[] }
   if (applied.ok && clues) {
@@ -3378,10 +3567,15 @@ async function servePatch($: EngineInterface, input: Record<string, unknown>): P
     } catch { /* the patch still lands */ }
   }
   await setWorld($, next)
+  if (marked.missed.length) await setThrown($, list => list.map(t => (marked.missed.some(m => m.label === t.label && m.who === t.who && m.id === t.id) ? { ...t, told: true as const } : t)))
   if (changesBoard(parsed.patch)) await update($, beatRef, s => ({ ...s, patched: true, moved: s.moved || movesBoard(parsed.patch), acted: [...new Set([...(s.acted ?? []), ...(parsed.patch.actions ?? []).map(a => a.id)])] }))
   const h = await getHost($)
   if (h && !h.state.ended && hasBody) {
-    h.queuePatch(placed.patch, applied.world.seq, world)
+    if (h.state.heldBack?.length) {
+      heldBack = [heldBack, `The table turned down the rolls behind an earlier update: ${h.state.heldBack.join('; ')}. Roll again and send only that.`].filter(Boolean).join('\n')
+      h.state.heldBack = []
+    }
+    h.queuePatch(placed.patch, applied.world.seq, world, cite ?? rollsFor(placed.patch, world, thrown))
     await saveHost($)
     void flushSoon($)
   } else if (hasBody) mirrorDo(m => m.queuePatch(placed.patch))
@@ -3394,8 +3588,8 @@ async function servePatch($: EngineInterface, input: Record<string, unknown>): P
   const brief = summarizeChange(world, next, { brief: true })
   // A creature we cannot draw shows as its name (#688): the Game Master is told once, and the story goes on.
   let card: string | undefined
-  try { card = cardNote(world, next, { words: worldCastLooks(next) }) } catch { /* the board is already saved */ }
-  return { result: `Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${card ? `\n${card}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
+  try { card = cardNote(world, next, { words: worldCastLooks(next), draw: drawsIn(next) && (await drawsOn($)) && !keepsCards(await callerModel($, agentId)) }) } catch { /* the board is already saved */ }
+  return { result: `Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${heldBack ? `\n${heldBack}` : ''}${card ? `\n${card}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
 }
 
 /** loudroll_case: seal / review / notes / accuse. Only "review" (for the GM) ever returns the sealed truth before the case closes. */
@@ -3434,6 +3628,17 @@ export async function serveCase($: EngineInterface, input: Record<string, unknow
 
 
 export async function serveRoll($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+  const dice = await throwDice($, input)
+  if ('deny' in dice) return dice
+  const lines = await settleDamage($, dice.blows, false)
+  return { result: `${dice.text}${lines.length ? `\n${lines.join('\n')}` : ''}${dice.tidied}` }
+}
+
+/** `text`: the rolls and what each attack came to, as the model reads them; `tidied`: a label cut to its limit, said once. */
+type Throws = { rolls: TabletopRoll[]; blows: Blow[]; text: string; tidied: string }
+
+/** Throws every die one call asks for and says what it came to. No hp comes off here: see `withDamage` and `settleDamage`. */
+async function throwDice($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | Throws> {
   const world = await getWorld($)
   if (!world || !world.active) return { deny: 'No active Loudroll campaign. The player starts one with /loudroll-start (or /loudroll-resume).' }
   const parsed = parseRoll(input)
@@ -3464,34 +3669,40 @@ export async function serveRoll($: EngineInterface, input: Record<string, unknow
   // An attack with a dc and damage (#569) is the whole exchange in this one call: the attack is thrown, and only on a hit
   // the damage die follows (same fair dice, same relay path), then the target's hp drops. The attack roll alone decides the hit.
   const verdicts: string[] = []
-  const hurt: { to: string; dmg: number; who: string }[] = []
+  const blows: Blow[] = []
+  const thrown: Thrown[] = []
+  const lastId = () => (h && !h.state.ended ? h.state.unusedRolls.at(-1) : undefined)
   for (const input1 of rollsOf(parsed.input)) {
     const { damage, dc, ...atk } = input1
     const roll = await throwOne(atk)
+    const hit = verdict(roll, dc, { damage: !!damage, label: atk.label })
+    const id = lastId()
+    const t: Thrown = { label: atk.label, ...(atk.who ? { who: atk.who } : {}), ...(damage?.to ? { to: damage.to } : {}), ...(hit !== undefined ? { hit } : {}), ...(id ? { id } : {}) }
+    thrown.push(t)
     if (!damage || dc === undefined) continue
     const who = atk.who ?? 'The hero'
-    if (!attackHits(roll, dc)) { verdicts.push(`${who} MISSES (needed ${dc}, total ${roll.total}): no damage is rolled; change no hp for this attack.`); continue }
+    if (!hit) {
+      verdicts.push(`${who} MISSES (needed ${dc}, total ${roll.total}): no damage is rolled; change no hp for this attack.`)
+      if (damage.to) blows.push({ to: damage.to, dmg: null })
+      continue
+    }
     const dmg = await throwOne({ die: damage.die, modifier: damage.modifier, label: 'damage', mode: 'normal', ...(atk.who ? { who: atk.who } : {}) })
+    const damageId = lastId()
+    if (damageId) t.damageId = damageId
     verdicts.push(`${who} HITS (needed ${dc}, total ${roll.total}) for ${dmg.total} damage${damage.to ? ` to ${damage.to}` : ''}.`)
-    if (damage.to) hurt.push({ to: damage.to, dmg: dmg.total, who })
+    if (damage.to) blows.push({ to: damage.to, dmg: dmg.total })
   }
   await setWorld($, { ...world, roll: rolls[rolls.length - 1]!, rolls })
+  // A new throw of somebody's replaces what their last one said; the others' stay until the round or the turn is over.
+  const again = new Set(thrown.map(t => (t.who ?? '').toLowerCase()))
+  await setThrown($, list => [...list.filter(t => !again.has((t.who ?? '').toLowerCase())), ...thrown].slice(-20))
   void noteRolls($, world, rolls, h)
   if (h && !h.state.ended) {
     await saveHost($)
     void flushSoon($)
   }
-  // The hp comes off here, through the normal patch path (cited to the rolls above on a hosted table), so the model sends no hp patch for it.
-  for (const k of hurt) {
-    const cur = await getWorld($)
-    const t = cur?.entities.find(e => e.id === k.to || e.name.toLowerCase() === k.to.toLowerCase())
-    if (!t || t.hp === undefined) { verdicts.push(`${k.to} has no hp on the board, so ${k.dmg} damage was NOT applied: patch their hp yourself.`); continue }
-    const hp = Math.max(0, t.hp - k.dmg)
-    const res = await servePatch($, { entities: [{ id: t.id, hp }] })
-    verdicts.push('deny' in res ? `The hp change for ${t.name} was rejected (${res.deny.split('\n').pop()}): patch it yourself, ${t.hp} - ${k.dmg}.` : `${t.name} hp ${t.hp} -> ${hp}${hp === 0 ? ' (down)' : ''}: already applied; do not patch this hp.`)
-  }
   const tidied = placeReceipt(parsed.notes ?? []) // a label cut to its limit (#552): said once, so the next call sends it right
-  return { result: `${describeRolls(rolls, { tray: !!h && !h.state.ended })}${verdicts.length ? `\n${verdicts.join('\n')}` : ''}${tidied ? `\n${tidied}` : ''}` }
+  return { rolls, blows, text: `${describeRolls(rolls, { tray: !!h && !h.state.ended })}${verdicts.length ? `\n${verdicts.join('\n')}` : ''}`, tidied: tidied ? `\n${tidied}` : '' }
 }
 
 function stripReserved(e: Record<string, unknown>): Record<string, unknown> {
@@ -3719,7 +3930,10 @@ export const register: Register = on => {
 
   // A main turn that moves the board or throws dice is telling the story (./story), whatever prompted it.
   const telling = (e: object) => { if (!(e as { agentId?: string }).agentId) storyTurn ??= 'more' }
-  on('tool.call', { tool: TOOL_WORLD }, async ($, e) => guarded($, 'tool.call loudroll_world', () => { telling(e); return serveWorld($, stripReserved(e as Record<string, unknown>)) }))
+  on('tool.call', { tool: TOOL_WORLD }, async ($, e) => guarded($, 'tool.call loudroll_world', () => { telling(e); return serveWorld($, stripReserved(e as Record<string, unknown>), (e as { agentId?: unknown }).agentId) }))
+
+  // A RegExp matcher, like loudroll_case. A drawing is not the story moving: no turn, beat or clock counts it.
+  on('tool.call', { tool: new RegExp(`^${DRAW_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_draw', () => serveDraw(drawIo($, (e as { agentId?: unknown }).agentId), stripReserved(e as unknown as Record<string, unknown>))))
 
   on('tool.call', { tool: TOOL_ROLL }, async ($, e) => guarded($, 'tool.call loudroll_roll', () => { telling(e); return serveRoll($, stripReserved(e as Record<string, unknown>)) }))
 
@@ -3790,7 +4004,7 @@ export const register: Register = on => {
         const live = !!(await hostSnapshot($))
         let recap = { fresh: false }
         await Promise.all([
-          live ? null : update($, beatRef, () => ({ pending: true, patched: false, moved: false, acted: [] as string[] })), // this turn owes the board one visible change (#393)
+          live ? null : update($, beatRef, () => ({ pending: true, patched: false, moved: false, acted: [] as string[], thrown: [] })), // this turn owes the board one visible change (#393), and last turn's dice say nothing about its blows (#755)
           update($, recapRef, r => { recap = r; return { ...r, turns: r.turns + 1, fresh: false } }),
         ])
         // The first turn after a recap gets the whole map once: the summary is prose and the world tool now answers with diffs.
@@ -3983,7 +4197,7 @@ export const register: Register = on => {
       const looks = !stored ? {} : { ...worldCastLooks(w), ...(w.entities.some(x => x.kind === 'hero') ? paneLooks(w, { ...(hs ? { seats: hs.seats } : {}), mine: await savedLook($) }) : {}) }
       // How far the clock is into the next tick: the frame slides bodies between their last two tiles (#382).
       const sub = stalled ? 1 : Math.min(1, Math.max(0, (gateClock.now() - lastStep) / TICK_MS))
-      const f = frameOf(sim, (await showsCutOuts($)) ? { ...w, drawAnything: true } : w, looks, sub, [], stored ? paneWaiting(w, hs?.seats) : [])
+      const f = frameOf(sim, (await drawsOn($)) ? { ...w, drawAnything: true } : w, looks, sub, [], stored ? paneWaiting(w, hs?.seats) : [])
       if (light) {
         return (
           <Box flexDirection="column">
@@ -4001,7 +4215,7 @@ export const register: Register = on => {
         const strip = isIsland(w) ? islandStrip(w, VIEW_W * PANE_SCALE) : ''
         return (
           <Box flexDirection="column" backgroundColor={BG} width="100%" height={rows > 0 ? rows : '100%'} flexGrow={1}>
-            <Svg source={svg} alt={`Loudroll: ${[...textLines(f), ...thingsLine(w)].join('. ')}`} />
+            <Svg source={svg} alt={`Loudroll: ${[...textLines(f), ...charactersLine(w), ...thingsLine(w)].join('. ')}`} />
             {strip ? <Svg key="island" source={strip} alt={islandLines(w).join('. ') || 'The island'} /> : null}
             {viewBox}
             {hostBox}

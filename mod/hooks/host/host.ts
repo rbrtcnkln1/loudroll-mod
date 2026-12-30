@@ -13,7 +13,7 @@ import type { Hand } from './handover'
 import type { TabletopPatch, TabletopRoll, TabletopWorld } from '../../types'
 import type { MysteryTableState } from '../hostmystery'
 import { wordsIn, type AutoState } from './autoflow'
-import { claimsOutcome, wirePatch } from '../vendor.js'
+import { claimsOutcome, splitClaims, wirePatch } from '../vendor.js'
 
 export const POLL_MS = 2000
 /** Between rounds with nobody waiting to be admitted there is nothing to hurry for; every poll is a billed relay request (S4). */
@@ -27,13 +27,19 @@ export const GAME_BATCH = 50
 /** Largest `game` event body the relay takes (MAX_GAME_CHARS in relay/src/limits.ts); flush counts a refused one as drift and moves on. */
 export const MAX_GAME_CHARS = 4000
 
-export type Outgoing = { key: string; events: HostEvent[]; worldSeq?: number }
+/** Most rolls one patch may cite (MAX_ROLL_IDS in relay/src/limits.ts). */
+const MAX_CITED = 10
+
+/** `known`: whose hp a patch claims to change, kept to tell an outcome from a newcomer's starting hp if the relay turns its rolls down. */
+export type Outgoing = { key: string; events: HostEvent[]; worldSeq?: number; known?: string[]; /** Already cut down once: turned down again, it is dropped. */ cut?: true }
 
 export type HostState = {
   /** The friends have been sent a story: what the host was told, or the Game Master's opening (../story). */
   told?: boolean
   /** The relay can seat the host at this table (#682): "Play your hero" is offered. */
   canPlay?: true
+  /** The relay keeps drawings (#688): the draw tool is offered at this table. */
+  draws?: true
   /** This table was handed to this host, who was a player: they keep that seat and are offered no second one. */
   tookOver?: true
   v: 1
@@ -74,6 +80,8 @@ export type HostState = {
   /** Roll ids logged on the relay and not yet cited by a patch. */
   unusedRolls: string[]
   rollCount: number
+  /** What the relay took off an update because it would not have its rolls (#755): told to the Game Master with its next answer. */
+  heldBack?: string[]
   /** The relay says the table is paused, and when the last safety (X-card) pause was seen by this host. */
   paused: boolean
   safetySeen: number
@@ -127,7 +135,7 @@ export class Host {
     }
     const host = new Host(fetch, state)
     // One Game Master client writes at a time. A relay without the lease route (older self-host) just has no lease.
-    try { if ((await host.client.claimLease(state.holder)).hostHero) state.canPlay = true } catch { /* optional */ }
+    try { const lease = await host.client.claimLease(state.holder); if (lease.hostHero) state.canPlay = true; if (lease.draws) state.draws = true } catch { /* optional */ }
     return host
   }
 
@@ -145,7 +153,7 @@ export class Host {
     }
     const host = new Host(fetch, state)
     try { const inv = await host.client.rotateInvite(); state.inviteUrl = inv.inviteUrl; state.inviteExpires = inv.inviteExpires } catch { /* /loudroll-table-invite rotates it later */ }
-    try { if ((await host.client.claimLease(state.holder, true)).hostHero) state.canPlay = true } catch { /* optional */ }
+    try { const lease = await host.client.claimLease(state.holder, true); if (lease.hostHero) state.canPlay = true; if (lease.draws) state.draws = true } catch { /* optional */ }
     try { state.seats = (await host.client.seats()).seats } catch { /* the first poll reads them */ }
     const narration = (got.snapshot.recent ?? []).filter(r => r.type === 'narration' && typeof r.body?.text === 'string').map(r => String(r.body.text))
     return { host, world: { ...got.snapshot.world, patches: [], active: true, title: got.title }, narration }
@@ -363,20 +371,25 @@ export class Host {
     await this.drainActions()
     const actions = s.buffered.slice()
     s.buffered = []
+    s.unusedRolls = [] // a roll of the last round backs nothing in the next (#755: an update no longer uses up the ones it does not need)
     return { round, actions }
   }
 
   /**
    * Queues an applied world patch; the key carries the host world seq, so a retry never doubles it.
-   * A patch that claims an outcome (hp change, an attack that lands) cites the rolls made since the last
-   * one, so the relay can show them and keep a roll from backing two outcomes.
+   * A patch that claims an outcome (hp change, an attack that lands) cites the rolls behind it, so the relay can keep a
+   * roll from backing two outcomes: those of `rolls` still unused, else the oldest unused one. Never all there are: the
+   * rest may be behind the next update of the same round (#755).
    * `world` is the host world from BEFORE the patch: the relay's rule (packages/world claimsOutcome) counts hp on an
    * entity that already exists as an outcome, with or without `kind`.
    */
-  queuePatch(patch: unknown, worldSeq: number, world: Pick<TabletopWorld, 'entities'>): void {
+  queuePatch(patch: unknown, worldSeq: number, world: Pick<TabletopWorld, 'entities'>, rolls: readonly string[] = []): void {
     const s = this.state
-    const cite = claimsOutcome(patch as TabletopPatch, world as TabletopWorld) ? s.unusedRolls.splice(0, 10) : []
-    s.outbox.push({ key: `${s.campaignId}:p:${worldSeq}`, events: [{ type: 'patch', patch: wirePatch(patch), ...(cite.length ? { rollIds: cite } : {}) }], worldSeq })
+    const mine = s.unusedRolls.filter(id => rolls.includes(id)).slice(0, MAX_CITED)
+    const outcome = claimsOutcome(patch as TabletopPatch, world as TabletopWorld)
+    const cite = outcome ? (mine.length ? mine : s.unusedRolls.slice(0, 1)) : []
+    s.unusedRolls = s.unusedRolls.filter(id => !cite.includes(id))
+    s.outbox.push({ key: `${s.campaignId}:p:${worldSeq}`, events: [{ type: 'patch', patch: wirePatch(patch), ...(cite.length ? { rollIds: cite } : {}) }], worldSeq, ...(outcome ? { known: ((patch as TabletopPatch).entities ?? []).filter(e => e.hp !== undefined && (!world || world.entities.some(w => w.id === e.id))).map(e => e.id) } : {}) })
   }
 
   /** Queues mode state every seat sees (a relay `game` event), e.g. the Tuckaway island view `{ tuckaway: IslandMsg }`. */
@@ -463,7 +476,13 @@ export class Host {
           throw e
         }
         if (e instanceof RelayError && (e.status === 422 || e.status === 400 || (e.status === 409 && e.code === 'duplicate_roll'))) {
+          // Rolls the relay will not have cost the hit, not the round (#755): everything that claims nothing is sent again without them.
+          const ev = item.events[0]
+          const { rest, held } = e.code === 'invalid_roll_citation' && ev?.type === 'patch' && !item.cut
+            ? splitClaims(ev.patch as TabletopPatch, { entities: (item.known ?? []).map(id => ({ id })) as TabletopWorld['entities'] }) : { rest: null, held: [] }
           s.rejected += 1
+          if (held.length) s.heldBack = [...(s.heldBack ?? []), ...held].slice(-8)
+          if (rest) { s.outbox[0] = { key: `${item.key}:rest`, events: [{ type: 'patch', patch: rest }], cut: true, ...(item.worldSeq !== undefined ? { worldSeq: item.worldSeq } : {}) }; continue }
           s.lastError = `relay refused a ${item.events[0]?.type ?? 'push'}: ${JSON.stringify(e.body.errors ?? e.code).slice(0, 160)}`
         } else throw e
       }
@@ -490,6 +509,19 @@ export function syncPatch(world: TabletopWorld): TabletopPatch | null {
     })),
     log: 'The table opens to friends.',
   }
+}
+
+/** The drawings a board holds (#688), for a table that starts from it: what the living wear, then what was drawn ahead, eight to a patch. Sent after `syncPatch`. */
+export function drawingPatches(world: TabletopWorld): TabletopPatch[] {
+  const own = world.drawings ?? {}
+  const wants = new Map<string, string>()
+  for (const e of world.entities) if (!e.dead && e.drawing && Object.hasOwn(own, e.drawing)) wants.set(e.id, e.drawing)
+  for (const [thing, id] of Object.entries(world.drawnAhead ?? {})) if (!wants.has(thing) && Object.hasOwn(own, id)) wants.set(thing, id)
+  const pairs = [...wants]
+  return Array.from({ length: Math.ceil(pairs.length / 8) }, (_, i) => {
+    const some = pairs.slice(i * 8, i * 8 + 8)
+    return { drawings: Object.fromEntries(some.map(([, id]) => [id, own[id]!])), ready: Object.fromEntries(some) }
+  })
 }
 
 /** A fresh opaque id for this client's seat lease. */

@@ -9,6 +9,7 @@
 
 import { isNotes } from './handover'
 import { looksLikeHostReport } from './report'
+import { DRAW_TOOL } from '../drawtool'
 
 export const GAME_TOOLS: readonly string[] = [
   'mcp__loudroll__loudroll_world',
@@ -17,8 +18,8 @@ export const GAME_TOOLS: readonly string[] = [
   'mcp__loudroll__loudroll_island',
 ]
 
-/** The tools the GM agent is given: every schema is re-read on every model call, so the island tool goes only to an island's Game Master (#254). */
-export const gmTools = (island: boolean): readonly string[] => (island ? GAME_TOOLS : GAME_TOOLS.filter(t => t !== 'mcp__loudroll__loudroll_island'))
+/** The tools the GM agent is given: every schema is re-read on every model call, so the island tool goes only to an island's Game Master (#254), and the draw tool only where drawing is on (#688). */
+export const gmTools = (island: boolean, draws = false): readonly string[] => [...(island ? GAME_TOOLS : GAME_TOOLS.filter(t => t !== 'mcp__loudroll__loudroll_island')), ...(draws ? [DRAW_TOOL] : [])]
 
 /** The GM agent type this mod registers (`<plugin>:<name>`). */
 export const DM_AGENT_TYPE = 'loudroll:gm'
@@ -69,7 +70,7 @@ export const GM_ONLY_REASON =
  */
 export function lockdownDecision(input: { tool: string; subagent_type?: unknown; agentId?: unknown; message?: unknown }, live: boolean, gm: 'agent' | 'main' = 'agent', ownSpawn = false, reportRefusals = 0): string | null {
   if (!live) return null
-  if (GAME_TOOLS.includes(input.tool)) {
+  if (GAME_TOOLS.includes(input.tool) || input.tool === DRAW_TOOL) {
     if (gm === 'main') return null
     return typeof input.agentId === 'string' && input.agentId !== '' ? null : GM_ONLY_REASON
   }
