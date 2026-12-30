@@ -64,8 +64,8 @@ That is all. After each turn Claude tells what happened and the next turn opens 
 - **The story is not moving:** type `/loudroll-table-retry`. Keep Claude Code open and your computer awake.
 - **Someone is slow:** the turn plays without them after 2 minutes. If nobody has moved by then, it waits for the first move, and that move gives the others a little longer (45 seconds to 2 minutes), so they can finish reading. `/loudroll-table-round` plays the turn now.
 - **Someone pressed the red Pause button:** the game is paused. Talk it through, then type `/loudroll-table-unpause`.
-- **A creature shows as a card with its name:** the game has no picture for it. Claude, which is an AI, usually draws one in its place within the turn. If the drawing fails, the card stays and the game goes on.
-- **You want a drawing gone:** type `/loudroll-table-undraw` and the creature's name, for example `/loudroll-table-undraw toad`. It goes from every screen at once, also while the game is paused. The creature keeps its name card and is not drawn again.
+- **A creature or a thing shows as a card with its name:** the game has no picture for it. Claude, which is an AI, usually draws one in its place, some seconds after the story. If the drawing fails, the card stays and the game goes on. More about it: [What Claude draws](https://loudroll.com/guides/what-claude-draws).
+- **You want a drawing gone:** type `/loudroll-table-undraw` and its name, for example `/loudroll-table-undraw toad` or `/loudroll-table-undraw toll house`. It goes from every screen at once, also while the game is paused. It keeps its name card and is not drawn again.
 - **You host from the Claude app and want a drawing gone:** tell Claude "take the drawing off the toad". This works while the game is paused too.
 - **Every other command:** `/loudroll-help`.
 

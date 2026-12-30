@@ -82,6 +82,8 @@ export type MirrorState = {
   needsSync: boolean
   /** The relay keeps drawings (#750), as it last said: the one switch that also turns the draw tool on for a solo game. */
   draws?: boolean
+  /** It draws creatures only: items and props keep their name cards (#688). */
+  creaturesOnly?: boolean
 }
 
 export type FlushResult = { pushed: number; resync: boolean; error: string | null; intents: MirrorIntent[]; /** Drawings the relay left out over its limit (#750). */ undrawn?: Undrawn[] }
@@ -102,7 +104,7 @@ export class Mirror {
     const m = new Mirror(fetch, {
       v: 1, relay, campaignId: made.campaignId, hostToken: made.hostToken, watchUrl: made.watchUrl, title: o.title,
       queue: [], inflight: null, singles: [], n: 0, nextAt: o.now, errors: 0, lastError: null, ended: null,
-      viewers: 0, viewersAt: o.now, holdSince: null, turnDone: false, urgent: false, opened: false, rejected: 0, needsSync: false, draws: made.draws === true,
+      viewers: 0, viewersAt: o.now, holdSince: null, turnDone: false, urgent: false, opened: false, rejected: 0, needsSync: false, draws: made.draws === true, creaturesOnly: made.things === false,
     })
     return m
   }
@@ -221,6 +223,7 @@ export class Mirror {
           if (typeof res.draws === 'boolean') {
             if (res.draws && !s.draws) s.needsSync = true // switched on: the page is sent the drawings it did not get
             s.draws = res.draws
+            s.creaturesOnly = res.things === false
           }
           if (res.draw_limit) out.undrawn = drawingsIn(batch.events)
           if (res.resync === true) s.needsSync = true

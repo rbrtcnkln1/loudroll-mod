@@ -289,6 +289,8 @@ export type TabletopDrawing = {
   move?: string[]
   /** An item or prop: one view. */
   art?: string[]
+  /** A prop's height in heroes (things.ts); absent on everything else. */
+  tall?: number
 }
 export type TabletopDrawingBack = { swap: Record<string, string>; add?: string[] }
 
@@ -352,6 +354,8 @@ export type TabletopWorld = {
   drawRefusedFor?: Record<string, string>
   /** Set by a server with drawing switched on: a thing with no drawing whose name the game cannot draw shows as a paper cut-out. */
   drawAnything?: boolean
+  /** `false`: set by a server that draws creatures only, so items and props keep their name cards (`DRAW_THINGS`). */
+  drawThings?: false
   /** Lamplight bedtime state: story turns taken, the sleep timer, and whether the closing has begun (the pane fades to night). */
   bedtime?: { turns: number; sleepAfter: number; goodnight: boolean }
   /** Tuckaway: the island (residents, relationships, needs, the Gazette). Public: drawn and shared with seats. */

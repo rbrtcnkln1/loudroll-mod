@@ -2,7 +2,7 @@
 // implementation says what is drawn (packages/render drawcall); here it goes on the session's board and on to the friends.
 // No picture comes back: a plugin tool answers in text.
 
-import { DRAW_DESCRIPTION, DRAW_MAX, DRAW_THINGS, DRAW_TRIES, applyPatch, countRefused, drawLimitSay, drawPatch, keepsCards, parsePatch, readDrawCall, undraw } from './vendor.js'
+import { CREATURES_ONLY, DRAW_DESCRIPTION, DRAW_MAX, DRAW_THINGS, DRAW_TRIES, aimDrawings, applyPatch, bagName, carried, countRefused, drawLimitSay, drawPatch, keepsCards, namedProps, parsePatch, propDrawing, propMeant, readDrawCall, stillCards, thingList, thingsAmong, undraw } from './vendor.js'
 import type { DrawLimit, TabletopWorld } from './vendor.js'
 
 export const DRAW_TOOL = 'mcp__loudroll__loudroll_draw'
@@ -30,6 +30,8 @@ export type DrawIO = {
   model: () => Promise<string>
   /** Counts this call; says which limit it is over, or null (#750). */
   take: () => Promise<DrawLimit | null>
+  /** Items and props are drawn too, not creatures alone (#688). */
+  things: () => Promise<boolean>
   /** Runs this with no other change to the board in between: the world is read, changed and saved in it. */
   alone: <T>(fn: () => Promise<T>) => Promise<T>
   world: () => Promise<TabletopWorld | null>
@@ -39,12 +41,22 @@ export type DrawIO = {
   keep: (next: TabletopWorld, patch: ReturnType<typeof drawPatch>, before: TabletopWorld) => Promise<void>
 }
 
+/** Everything drawn that a screen shows: who and what is on the board, its props, and what is in the bag (#688). */
+function drawnHere(world: TabletopWorld): { id: string; name: string }[] {
+  const bag = carried(world), here = new Set(world.entities.map(e => e.id))
+  return [
+    ...world.entities.filter(e => e.drawing && !e.dead).map(e => ({ id: e.id, name: e.name })),
+    ...namedProps(world).filter(p => propDrawing(world, { as: p.name })),
+    ...Object.entries(world.drawnFor ?? {}).filter(([id, name]) => !here.has(id) && world.drawnAhead?.[id] && bag.has(bagName(name))).map(([id, name]) => ({ id, name })),
+  ]
+}
+
 /**
  * The host wants a drawing gone (#750): who it is, by id or name, and the world without it. It is not drawn again under that
  * name. With no name (or one that fits nobody drawn) the answer says who is drawn.
  */
-export function takeOff(world: TabletopWorld | null, who: string): { text: string } | { id: string; name: string; world: TabletopWorld; patch: NonNullable<ReturnType<typeof undraw>['patch']> } {
-  const drawn = (world?.entities ?? []).filter(e => e.drawing && !e.dead)
+export function takeOff(world: TabletopWorld | null, who: string): { text: string } | { id: string; name: string; world: TabletopWorld; /** Null: only this screen shows it (the bag). */ patch: ReturnType<typeof undraw>['patch'] } {
+  const drawn: { id: string; name: string }[] = world ? drawnHere(world) : []
   if (!world || !drawn.length) return { text: 'Nothing on the board is drawn by Claude right now.' }
   const q = who.trim().toLowerCase()
   const name = (e: { name: string }) => e.name.toLowerCase()
@@ -52,7 +64,6 @@ export function takeOff(world: TabletopWorld | null, who: string): { text: strin
   if (fits.length !== 1) return { text: `Whose drawing? /loudroll-table-undraw <name>. Drawn now: ${drawn.map(e => e.name).join(', ')}.` }
   const e = fits[0]!
   const off = undraw(world, e.id)
-  if (!off.patch) return { text: 'That did not work. Try again in a moment.' }
   const kept = { ...off.world, drawRefused: { ...off.world.drawRefused, [e.id]: DRAW_TRIES }, drawRefusedFor: { ...off.world.drawRefusedFor, [e.id]: name(e).trim() } }
   return { id: e.id, name: e.name, world: kept, patch: off.patch }
 }
@@ -62,17 +73,28 @@ const CARD = 'The name card stays: this model does not draw. Carry on, and do no
 export async function serveDraw(io: DrawIO, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
   if (!(await io.on())) return { deny: 'Drawing is not switched on. Carry on without it.' }
   if (keepsCards(await io.model())) return { result: CARD }
-  const things = Array.isArray(input.things) ? input.things : []
+  const things = thingList(input.things)
   if (!things.length || things.length > DRAW_MAX) return { deny: `things must be a list of 1 to ${DRAW_MAX}. Nothing was drawn.` }
   return io.alone(() => drawOn(io, things))
 }
 
-async function drawOn(io: DrawIO, things: unknown[]): Promise<{ deny: string } | { result: string }> {
+async function drawOn(io: DrawIO, sent: unknown[]): Promise<{ deny: string } | { result: string }> {
   const world = await io.world()
   if (!world?.active || !drawsIn(world)) return { deny: 'There is no game to draw in.' }
+  // By the thing's own id from here on, so one that was taken off is not drawn again under another word for it (#688).
+  const things = sent.map((t: unknown) => {
+    const id = t && typeof t === 'object' && 'id' in t && typeof t.id === 'string' ? propMeant(world, t.id) : undefined
+    return id ? { ...(t as object), id } : t
+  })
   const over = await io.take()
   if (over) return { deny: drawLimitSay(over) }
   const call = readDrawCall(things, world.drawRefused, await io.own(world))
+  if (!(await io.things())) {
+    const off = thingsAmong(world, call.good.map(g => g.id))
+    call.good = call.good.filter(g => !off.includes(g.id))
+    call.refused.push(...off.map(id => `${id}: ${CREATURES_ONLY}`))
+    if (!call.good.length && !call.failed.length) return { result: `The name cards stay: only creatures are drawn here. Carry on with the story.` }
+  }
   const tried = countRefused(world.drawRefused ?? {}, call.failed, call.good.map(g => g.id))
   // What a refused thing is called now, where it is on the board: a new creature under its id is another try.
   const names = Object.fromEntries(Object.entries(world.drawRefusedFor ?? {}).filter(([id]) => Object.hasOwn(tried, id)))
@@ -84,16 +106,19 @@ async function drawOn(io: DrawIO, things: unknown[]): Promise<{ deny: string } |
     const again = call.failed.some(id => (tried[id] ?? 0) < DRAW_TRIES)
     return { deny: `Nothing was drawn:\n- ${call.refused.join('\n- ')}\n${again ? 'Fix that and call loudroll_draw once more.' : 'Carry on with the story: the name cards stay.'}` }
   }
-  const parsed = parsePatch(drawPatch(call.good))
+  const aimed = aimDrawings(world, drawPatch(call.good))
+  const parsed = parsePatch(aimed.patch)
   const applied = parsed.ok ? applyPatch(counted, parsed.patch) : parsed
   if (!parsed.ok || !applied.ok) return { deny: `Nothing was drawn: ${applied.ok ? '' : applied.errors[0]}. Carry on without it.` }
-  await io.keep(applied.world, drawPatch(call.good), world)
-  const here = new Set(applied.world.entities.map(e => e.id))
-  const on = call.good.filter(g => here.has(g.id)).map(g => g.id)
-  const ahead = call.good.filter(g => !here.has(g.id)).map(g => g.id)
+  await io.keep(applied.world, aimed.patch, world)
+  const here = new Set([...applied.world.entities, ...namedProps(applied.world)].map(e => e.id))
+  const ids = call.good.map(g => aimed.ids[g.id] ?? g.id)
+  const on = ids.filter(id => here.has(id)), ahead = ids.filter(id => !here.has(id))
+  const still = stillCards(applied.world, { things: await io.things() })
   return { result: [
     [on.length ? `Drawn: ${on.join(', ')}.` : '', ahead.length ? `Drawn ahead: ${ahead.join(', ')} (worn when placed).` : ''].filter(Boolean).join(' '),
     ...call.refused,
     ...call.warnings,
+    ...(still.length ? [`Still name cards, draw them too in one call: ${still.map(c => `${c.id} “${c.name.replace(/\s+/g, ' ').slice(0, 40)}”`).join(', ')}.`] : []),
   ].join('\n') }
 }

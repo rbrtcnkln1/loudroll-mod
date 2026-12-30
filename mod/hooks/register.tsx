@@ -33,8 +33,8 @@ import {
 } from './vendor.js'
 import { GAME_PACK_IDS, MODE_PACKS, PackLoadError, builtinPack, growthBlock, loadPackText, packHudDecl, resolveDefine, sleepTurnsOf, storyPrompt, styleIdOf, titlesOf } from './vendor.js'
 import { buildRecap, recapLines, recapRoll } from './vendor.js'
-import { boardCards, cardNote, drawCounter, drawNote, toDraw, undraw, keepsCards, stripInlineDrawings, stripWorldDrawings } from './vendor.js'
-import { claims, figureOf, foldPatches, markStrikes, rollsFor, splitClaims, verdict } from './vendor.js'
+import { bagArt, boardCards, cardNote, drawCounter, drawNote, stripWorldThings, toDraw, undraw, undrawnBag, propMeant, keepsCards, stripInlineDrawings, stripWorldDrawings } from './vendor.js'
+import { applicable, claims, figureOf, foldPatches, leftLine, markStrikes, mendJson, mendRaw, readable, rollsFor, splitClaims, verdict, type Left } from './vendor.js'
 import type { Thrown } from './vendor.js'
 import { DEFAULT_TABLE_RATING, ratingFloorLine, stripRoundHeader } from './vendor.js'
 import type { Feedback, LoadedPack, RecapRoll } from './vendor.js'
@@ -44,7 +44,7 @@ import type { Campaign } from './vendor.js'
 import { createCommand, keepCommand, PACK_TOOL, PACK_TOOL_SPEC, servePack } from './create'
 import { COMMANDS, FRONT_COMMAND, GAMES, HELP_COMMAND, UPDATE_COMMAND, commandHelp, commandLine, startRoute } from './commands'
 import { createDrawGate, gateClock } from './draw'
-import { ASK_EFFORT, ASK_TIMEOUT_MS, ASK_TOKENS, askDrawing, owedDrawings, type AskIO, type Owed } from './drawask'
+import { ASK_EFFORT, ASK_TIMEOUT_MS, ASK_TOKENS, askDrawings, askGroups, askRank, owedDrawings, plainName, type AskIO, type Owed } from './drawask'
 import { DRAW_TOOL, DRAW_TOOL_SPEC, drawsIn, serveDraw, takeOff, type DrawIO } from './drawtool'
 import { stripMechanics, stripMetaNotes, stripStaging } from './narration'
 import { SOUND_STORE_KEY, musicCommand, interactiveEntrypoint, knowsSession, setInteractive, soundCommand, soundHold, soundRelease, soundStep, soundStop } from './sound'
@@ -226,6 +226,20 @@ async function drawsOn($: EngineInterface): Promise<boolean> {
   const s = await hostSnapshot($)
   return s && !s.ended ? s.draws === true : mirror?.state.draws === true || showsCutOuts($)
 }
+/** Whether this game draws items and props too, or creatures only (the relay's `DRAW_THINGS`, #688). */
+async function drawsThings($: EngineInterface): Promise<boolean> {
+  const s = await hostSnapshot($)
+  return !(s && !s.ended ? s.creaturesOnly : mirror?.state.creaturesOnly)
+}
+/** The table as this screen shows it: what is switched off is not shown, also what was drawn while it was on (#750). */
+async function shownWorld($: EngineInterface, w: TabletopWorld): Promise<TabletopWorld> {
+  if (!(await drawsOn($))) return w.drawings ? stripWorldDrawings(w) : w
+  return { ...((await drawsThings($)) ? w : stripWorldThings(w)), drawAnything: true }
+}
+/** The table as its walks and squares see it: where props are cards nobody goes round a house that is not there (#688). Cheap: asked every tick. */
+async function walkedWorld($: EngineInterface, w: TabletopWorld): Promise<TabletopWorld> {
+  return !w.drawnAhead || ((await drawsOn($)) && (await drawsThings($))) ? w : { ...w, drawThings: false }
+}
 /**
  * Offers the draw tool: in a game played alone. At a table hosted from here nobody has it, and the plugin asks for every picture
  * once the story is out (drawOwed): with the tool, the Game Master put a line about the creature where the story goes, friends
@@ -291,16 +305,19 @@ async function stallIfSilent($: EngineInterface, round: number, after: string): 
   $.ui.invalidate('ui.render')
 }
 /**
- * The story of this turn is with the players: everything that came in and still stands as a name card is drawn now, each by
- * a request of its own (./drawask). Never awaited by a turn or a round: what goes wrong leaves the name card.
+ * The story of this turn is with the players: what came in and still stands as a name card is drawn now, in
+ * requests of its own (./drawask): creatures, and props and items unless the relay draws creatures only. Never awaited by a turn or a round: what goes wrong leaves the name card.
  */
 async function drawOwed($: EngineInterface, agentId: unknown, story: string): Promise<void> {
   const table = async () => { const h = await getHost($); return h && !h.state.ended ? h.state : null }
-  const at = (await table())?.campaignId ?? null
+  const at = (await table())?.campaignId ?? null, game = (await getWorld($))?.title
+  const cardsOn = async (w: TabletopWorld) => boardCards(w, { words: worldCastLooks(w), things: await drawsThings($) })
+  /** Still a card on the board, or picked up since: then its picture is for the bag. */
+  const waits = (cards: readonly Owed[], w: TabletopWorld, o: Owed) => [...cards, ...(o.kind === 'item' ? undrawnBag(w) : [])].some(e => e.id === o.id && plainName(e.name) === plainName(o.name))
   const open = async (o: Owed): Promise<boolean> => {
     const t = await table(), w = await getWorld($)
-    if ((t?.campaignId ?? null) !== at || (t?.paused && !t.offline) || !w?.active || !drawsIn(w) || !(await drawsOn($))) return false
-    return boardCards(w, worldCastLooks(w)).some(e => e.id === o.id && e.name === o.name) && !(await drawIo($, agentId).own(w))(o.id)
+    if ((t?.campaignId ?? null) !== at || w?.title !== game || (t?.paused && !t.offline) || !w?.active || !drawsIn(w) || !(await drawsOn($))) return false
+    return waits(await cardsOn(w), w, o) && !(await drawIo($, agentId).own(w))(o.id)
   }
   { const t = await table(); if (t?.paused && !t.offline) return } // they stay owed: asked for after the first story once play goes on
   const model = await callerModel($, agentId)
@@ -309,7 +326,7 @@ async function drawOwed($: EngineInterface, agentId: unknown, story: string): Pr
   if (!now?.active || !drawsIn(now)) return
   // Also those that came before the table opened or while it was paused; not a player's own, nor one the host took the drawing off.
   const own = await drawIo($, agentId).own(now)
-  const cards = toDraw({ ...now, entities: [] }, now, worldCastLooks(now)).filter(e => !own(e.id))
+  const cards = toDraw({ ...now, entities: [], scene: { ...now.scene, props: [] } }, now, { words: worldCastLooks(now), things: await drawsThings($) }).filter(e => !own(e.id))
   owedArt.at(`${at ?? ''}|${now.title}`)
   owedArt.note(cards)
   const clock = await $.clock.now()
@@ -320,9 +337,13 @@ async function drawOwed($: EngineInterface, agentId: unknown, story: string): Pr
     complete: async (system, prompt) => $.model.complete({ model, system, prompt, effort: ASK_EFFORT, maxTokens: ASK_TOKENS, timeoutMs: ASK_TIMEOUT_MS }),
     again: async (o, sent) => owedArt.again(o, sent, await $.clock.now()),
   }
-  await Promise.all(owedArt.take(o => cards.some(e => e.id === o.id && e.name === o.name), clock).map(async o => {
-    const went = await askDrawing(io, o, story).catch(err => `failed: ${String((err as Error)?.message ?? err)}`)
-    if (went !== 'drawn') void obsReport($, await getWorld($), [{ kind: 'observer', severity: 'info', detail: `drawing of ${o.id}: ${went}`.slice(0, 300) }])
+  const log = (detail: string) => obsReport($, now, [{ kind: 'observer', severity: 'info', detail: detail.slice(0, 300) }])
+  const groups = askGroups(owedArt.take(o => waits(cards, now, o), clock, askRank(now, story)))
+  const later = owedArt.left()
+  if (later.length) void log(`drawings that wait for the next story: ${later.map(o => o.id).join(', ')}`)
+  await Promise.all(groups.map(async group => {
+    const went = await askDrawings(io, group, story).catch(err => Object.fromEntries(group.map(o => [o.id, `failed: ${String((err as Error)?.message ?? err)}`])))
+    for (const [id, how] of Object.entries(went)) if (how !== 'drawn') void log(`drawing of ${id}: ${how}`)
   }))
 }
 /** The model a tool call came from: the Game Master agent's own where it is one, else the session's. Unknown reads as ''. */
@@ -826,8 +847,9 @@ async function undrawCommand($: EngineInterface, who: string): Promise<string> {
   $.ui.invalidate('ui.render')
   const h = await getHost($)
   let sent = true
-  if (h && !h.state.ended) { sent = await hostOp(() => h.sendUndraw(off.patch, off.id, off.world.seq)); await saveHost($) }
-  else mirrorDo(m => { m.queuePatch(off.patch); m.flushSoon() })
+  const { patch } = off
+  if (patch && h && !h.state.ended) { sent = await hostOp(() => h.sendUndraw(patch, off.id, off.world.seq)); await saveHost($) }
+  else if (patch) mirrorDo(m => { m.queuePatch(patch); m.flushSoon() })
   return `The drawing of ${off.name} is off${sent ? '' : ' here, and goes from the friends\' screens as soon as the game server answers'}. Its name card stays, and Claude does not draw it again.`
 }
 
@@ -1714,15 +1736,35 @@ function worldOp<T>($: EngineInterface, fn: () => Promise<T>): Promise<T> {
   run.then(over, over)
   return run
 }
+/** A save came back after newer ones (it had hung, and `worldOp` moved on): it left its older board behind, so the newest is saved over it. */
+async function saveNewest($: EngineInterface): Promise<void> {
+  const w = newest
+  worldCache = { w, at: Date.now() }
+  await update($, worldRef, () => w)
+  if (w) {
+    try { await saveSlot(saveStoreOf($), w, Date.now()) } catch { /* as in setWorld */ }
+    try { await $.store.set(STORE_KEY, w) } catch { /* as in setWorld */ }
+  }
+  if (w !== newest) await saveNewest($)
+}
 const saveStoreOf = ($: EngineInterface): SaveStore => ({
   get: key => $.store.get(key),
   set: async (key, value) => { await $.store.set(key, value as never) },
   delete: async key => { await $.store.delete(key) },
 })
+/** A new game's board. The pane starts afresh in the same go: with a tick in between, the fresh pane saw the old game's dice and did not play the new game's first ones. */
+const newBoard = ($: EngineInterface, w: TabletopWorld): Promise<void> => worldOp($, () => { sim = newSim(); return setWorld($, w) })
+/** The board of the newest save, and how many there were. */
+let newest: TabletopWorld | null = null
+let saves = 0
+/** Only inside `worldOp`: one save at a time, but for one that hung and that the queue has passed. */
 async function setWorld($: EngineInterface, w: TabletopWorld | null) {
+  const mine = ++saves
   const before = worldCache?.w ?? null
   worldCache = { w, at: Date.now() }
+  newest = w
   await update($, worldRef, () => w)
+  if (mine !== saves) return saveNewest($)
   mirrorFollowGame($, before, w)
   if (w) {
     // #531: this game's own slot and the index first (the first call migrates the old single save, which STORE_KEY below would overwrite).
@@ -1732,6 +1774,7 @@ async function setWorld($: EngineInterface, w: TabletopWorld | null) {
     } catch { /* the campaign still plays; it just will not be listed */ }
     try { await $.store.set(STORE_KEY, w) } catch { /* the campaign still plays; it just will not resume */ }
   }
+  if (mine !== saves) return saveNewest($)
   await soundStep(soundIO($), before, w) // #402: effects for what changed and music for the scene; after the save, never throws, never waits on the audio
 }
 
@@ -2082,9 +2125,12 @@ export async function ensureLive($: EngineInterface): Promise<void> {
   try {
     let w = await getWorld($)
     if (!w?.active) return
-    const fix = reconcileTurns(w)
+    const fix = reconcileTurns(w) && await worldOp($, async () => {
+      const now = await getWorld($), f = now && reconcileTurns(now)
+      if (f) await setWorld($, f.world)
+      return f
+    })
     if (fix) {
-      await setWorld($, fix.world)
       w = fix.world
       void obsReport($, w, [{ kind: 'turn-count', severity: 'info', detail: `sleep timer reconciled from turn ${fix.from} to ${fix.to} (the patch count); older builds counted every message` }])
     }
@@ -2110,8 +2156,9 @@ async function advance($: EngineInterface): Promise<void> {
     if (lastAdvanceAt && t0 - lastAdvanceAt > 1000 && w.active) void obsReport($, w, [{ kind: 'dropped-ticks', severity: 'warn', detail: `the clock ticked ${t0 - lastAdvanceAt}ms after the last tick (about ${Math.round((t0 - lastAdvanceAt) / TICK_MS) - 1} ticks lost)` }])
     if (lastAdvanceAt) drawGate.tickLate(t0 - lastAdvanceAt - TICK_MS)
     lastAdvanceAt = t0
-    syncSim(sim, w)
-    stepSim(sim, w)
+    const walked = await walkedWorld($, w)
+    syncSim(sim, walked)
+    stepSim(sim, walked)
     lastStep = gateClock.now()
     // Say where the time went: waiting on the engine for the world (host load), or the sim's own work.
     if (lastStep - t0 > 80 && w.active) void obsReport($, w, [{ kind: 'frame-spike', severity: 'warn', detail: `one sim tick took ${lastStep - t0}ms (${tc - t0}ms waiting for the world, ${lastStep - tc}ms stepping)` }])
@@ -2411,9 +2458,12 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
     if (refused) return { text: refused }
   }
   if (!w || !w.active) {
-    w = w ? { ...w, active: true } : newWorld(TITLES[randomIndex(TITLES.length)]!)
-    sim = newSim()
-    await setWorld($, w)
+    w = await worldOp($, async () => {
+      const was = await getWorld($), now = was ? { ...was, active: true } : newWorld(TITLES[randomIndex(TITLES.length)]!)
+      sim = newSim()
+      await setWorld($, now)
+      return now
+    })
   }
   const now = await $.clock.now()
   // `--fallback` forces the session's own Claude to be the GM (for testing).
@@ -2442,23 +2492,30 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
     }
     return { text: hostFailureText(e) }
   }
-  w = (await getWorld($)) ?? w // a drawing may have come in while the relay answered: friends get the board as it is now
-  // The detectives are the phones: the solo inspector leaves the board before it is shown to them.
-  if (mystery && w.entities.some(e => e.id === DETECTIVE_ID)) {
-    const r = applyPatch(w, { remove: [DETECTIVE_ID] })
-    if (r.ok) { w = r.world; await setWorld($, w) }
-  }
-  const open = forgetGone(w)
-  if (open !== w) { w = open; await setWorld($, w) }
-  h.queueBoard(w)
-  h.state.worldSeq = w.seq
-  // Friends read the opening before their first move, so it goes out with the board: the same one the host was told.
-  const opening = mystery || isIsland(w) ? [] : await openingFor($, w)
-  opening.forEach((t, i) => h.queueNarration(t, `story:${i}`))
-  h.state.told = opening.length > 0
-  const islandBody = islandGameBody(w)
-  if (islandBody) h.queueGame(islandBody)
-  host = h
+  // In one go, up to the moment the table is this session's: a drawing may have come in while the relay answered, and one that
+  // lands from now on has to reach the friends too.
+  const asked = w
+  w = await worldOp($, async () => {
+    const was = (await getWorld($)) ?? asked
+    let now = was
+    // The detectives are the phones: the solo inspector leaves the board before it is shown to them.
+    if (mystery && now.entities.some(e => e.id === DETECTIVE_ID)) {
+      const r = applyPatch(now, { remove: [DETECTIVE_ID] })
+      if (r.ok) now = r.world
+    }
+    now = forgetGone(now)
+    if (now !== was) await setWorld($, now)
+    h.queueBoard(now)
+    h.state.worldSeq = now.seq
+    // Friends read the opening before their first move, so it goes out with the board: the same one the host was told.
+    const opening = mystery || isIsland(now) ? [] : await openingFor($, now)
+    opening.forEach((t, i) => h.queueNarration(t, `story:${i}`))
+    h.state.told = opening.length > 0
+    const islandBody = islandGameBody(now)
+    if (islandBody) h.queueGame(islandBody)
+    host = h
+    return now
+  })
   await saveHost($)
   await tendHostHero($, h).catch(() => undefined)
   const mode = forceMain ? 'main' : mystery ? 'agent' : await registerGm($, w.title, w)
@@ -2547,9 +2604,7 @@ async function takeCommand($: EngineInterface, arg: string): Promise<CommandOut>
   }
   const { host: h, narration } = taken
   const w: TabletopWorld = { ...taken.world, log: taken.world.log?.length ? taken.world.log : narration.slice(-20) }
-  sim = newSim()
-  await setWorld($, w)
-  host = h
+  await worldOp($, async () => { sim = newSim(); await setWorld($, w); host = h })
   await saveHost($)
   const mode = await registerGm($, w.title, w)
   await setGm($, { mode, agentId: null, model: null, waking: null, turnId: null, lastRound: 0 })
@@ -2804,10 +2859,9 @@ async function startCampaign($: EngineInterface, world: TabletopWorld | null, re
   if (!made.ok) return { text: `"${c.title}" cannot load its first scene: ${made.errors.slice(0, 3).join('; ')}. Reopen it with /loudroll-build ${c.id} and Claude can fix it.` }
   const w = made.world
   campaigns.set(w.campaign!.json, c)
-  sim = newSim()
   await clearBuild($)
   await update($, turnRef, () => ({ armed: false, counted: true, meta: 0 }))
-  await setWorld($, w)
+  await newBoard($, w)
   await registerTools($)
   await openPane($)
   return {
@@ -2857,9 +2911,8 @@ async function startLoadedPack($: EngineInterface, world: TabletopWorld | null, 
   const base = lamplight ? newWorld(title, 'bedtime', parsed.sleepAfter ?? sleepTurnsOf(pack)) : openingScene(newWorld(title), title) // #570: same themed first scene as a plain start
   const w: TabletopWorld = { ...base, pack: { id: pack.id, version: pack.version, path: file.path, json: file.text }, ...(hud?.ok && hud.value ? { hud: hud.value } : {}) }
   if (!loaded.trusted) filePacks.set(file.text, loaded)
-  sim = newSim()
   await update($, turnRef, () => ({ armed: false, counted: true, meta: 0 }))
-  await setWorld($, w)
+  await newBoard($, w)
   await registerTools($)
   await openPane($)
   const by = pack.authors.join(', ')
@@ -2883,9 +2936,8 @@ async function startMystery($: EngineInterface, world: TabletopWorld | null, par
     if (!sealed.ok) return { text: `That case would not seal: ${sealed.errors.join('; ')}` }
     w = sealed.world
   }
-  sim = newSim()
   await update($, turnRef, () => ({ armed: false, counted: true, meta: 0 }))
-  await setWorld($, w)
+  await newBoard($, w)
   await registerTools($)
   await openPane($)
   const tries = difficulty === 'cozy' ? 'three accusations' : 'one accusation'
@@ -2974,7 +3026,10 @@ async function sealStalled($: EngineInterface): Promise<void> {
 }
 
 /** /loudroll-mystery-accuse | suspect | notes. */
-async function mysteryCommand($: EngineInterface, word: string, rest: string[], world: TabletopWorld | null): Promise<CommandOut> {
+function mysteryCommand($: EngineInterface, word: string, rest: string[]): Promise<CommandOut> {
+  return worldOp($, async () => mysteryStep($, word, rest, await getWorld($)))
+}
+async function mysteryStep($: EngineInterface, word: string, rest: string[], world: TabletopWorld | null): Promise<CommandOut> {
   if (!isMystery(world) || !world.active) return { text: 'No murder mystery is running. Start one with /loudroll-start mystery (or --case hollowmere).' }
   if (word === 'notes' || word === 'notebook' || word === 'clues') return { text: notesText(world) }
   if (word === 'suspect' || word === 'sus') {
@@ -3062,7 +3117,7 @@ function landIslandPatch(w: TabletopWorld, patch: TabletopPatch | null): Landed 
   return a.ok ? { ok: true, world: a.world, placed: placed.patch, before: w } : { ok: false, errors: a.errors }
 }
 
-/** Saves an island world and, when hosting, sends the visual patch, the roll and the fresh island view to the relay. */
+/** Only inside `worldOp`. Saves an island world and, when hosting, sends the visual patch, the roll and the fresh island view to the relay. */
 async function commitIsland($: EngineInterface, landed: Landed, roll?: TabletopRoll): Promise<void> {
   const { world: w, placed, before } = landed
   await setWorld($, w)
@@ -3093,9 +3148,8 @@ async function startTuckaway($: EngineInterface, world: TabletopWorld | null, ti
   const refused = await hostedRefusal($, 'New islands')
   if (refused) return refused
   const w = newIslandWorld(title || ISLAND_TITLES[randomIndex(ISLAND_TITLES.length)]!)
-  sim = newSim()
   await update($, turnRef, () => ({ armed: false, counted: true, meta: 0 }))
-  await setWorld($, w)
+  await newBoard($, w)
   await registerTools($)
   await openPane($)
   return {
@@ -3128,7 +3182,10 @@ async function islandCatchUp($: EngineInterface, w: TabletopWorld, force: boolea
 }
 
 /** /loudroll-tuckaway-gazette | residents | visit | consent | moveout | newday (and goodnight on an island). */
-async function tuckawayCommand($: EngineInterface, word: string, rest: string[], world: TabletopWorld | null): Promise<CommandOut> {
+function tuckawayCommand($: EngineInterface, word: string, rest: string[]): Promise<CommandOut> {
+  return worldOp($, async () => tuckawayStep($, word, rest, await getWorld($)))
+}
+async function tuckawayStep($: EngineInterface, word: string, rest: string[], world: TabletopWorld | null): Promise<CommandOut> {
   if (!isIsland(world) || !world.active) return { text: 'No Tuckaway island is running. Start one with /loudroll-start tuckaway [island name].' }
   const arg = rest.join(' ').trim()
   if (word === 'residents' || word === 'who') return { text: residentsText(world) }
@@ -3178,7 +3235,10 @@ async function tuckawayCommand($: EngineInterface, word: string, rest: string[],
 }
 
 /** loudroll_island: the island's changes, with fair dice and the pane following. */
-export async function serveIsland($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+export function serveIsland($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+  return worldOp($, () => islandStep($, input))
+}
+async function islandStep($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
   const world = await getWorld($)
   if (!world || !world.active) return { deny: 'No active Loudroll campaign. The player starts an island with /loudroll-start tuckaway.' }
   const r = islandAction(world, input, { now: await $.clock.now(), die: randomDie, rollN: world.roll?.n ?? 0, seats: await seatedNames($) })
@@ -3215,14 +3275,14 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     if (description) await registerSpec($, CHARACTER_TOOL_SPEC, false)
     return { ...(await characterCommand(characterStore($), description)), answer: 'Draw the player\'s character.' }
   }
-  if (word === 'accuse' || word === 'suspect' || word === 'notes') return mysteryCommand($, word, rest, world)
+  if (word === 'accuse' || word === 'suspect' || word === 'notes') return mysteryCommand($, word, rest)
   if (word === 'tuckaway') {
     const parsed = parseStartArgs(rest, 'tuckaway')
     if (parsed.error) return { text: parsed.error }
     return startTuckaway($, world, parsed.title)
   }
-  if (['gazette', 'residents', 'visit', 'consent', 'moveout', 'newday'].includes(word)) return tuckawayCommand($, word, rest, world)
-  if (word === 'tuckaway-goodnight') return isIsland(world) ? tuckawayCommand($, 'goodnight', rest, world) : { text: 'Lights out is for Tuckaway. Start the island with /loudroll-start tuckaway.' }
+  if (['gazette', 'residents', 'visit', 'consent', 'moveout', 'newday'].includes(word)) return tuckawayCommand($, word, rest)
+  if (word === 'tuckaway-goodnight') return isIsland(world) ? tuckawayCommand($, 'goodnight', rest) : { text: 'Lights out is for Tuckaway. Start the island with /loudroll-start tuckaway.' }
   if (word === 'start' || word === 'bedtime') {
     const gm = gmFlag(rest)
     if (gm.error) return { text: gm.error }
@@ -3246,9 +3306,8 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     const w = bedtime
       ? newWorld(title || BEDTIME_TITLES[randomIndex(BEDTIME_TITLES.length)]!, 'bedtime', parsed.sleepAfter ?? DEFAULT_SLEEP_TURNS)
       : openingScene(newWorld(title || TITLES[randomIndex(TITLES.length)]!), title, mine ? { ...PLACEHOLDER_HERO, name: mine.name || PLACEHOLDER_HERO.name, sprite: mine.base } : undefined)
-    sim = newSim()
     await update($, turnRef, () => ({ armed: false, counted: true, meta: 0 }))
-    await setWorld($, w)
+    await newBoard($, w)
     await registerTools($)
     await openPane($)
     if (bedtime) {
@@ -3297,11 +3356,17 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
       w = slot
     }
     if (!w || w.v !== 1) return { text: 'No saved campaign. Use /loudroll-start.' }
-    const back = { ...w, active: true }
-    sim = newSim()
+    let back: TabletopWorld = { ...w, active: true }
     if (back.campaign && !campaignOf(back)) return { text: `"${back.title}" is a game you built, and its saved copy no longer checks out. Reopen it with /loudroll-build ${back.campaign.id} so Claude can fix it, then start it again.` }
     if (back.pack && !filePackOf(back)) return { text: `"${back.title}" runs on the game pack "${back.pack.id}", which no longer validates. Start another game.` }
-    await setWorld($, back)
+    const fromSlot = w !== world
+    await worldOp($, async () => {
+      // The game that is on the board, as it is by now: also when it was asked for by name, or its older saved copy would undo the last change.
+      const now = await getWorld($)
+      if (now && (!fromSlot || (now.active && now.title === back.title && kindOfWorld(now) === kindOfWorld(back)))) back = { ...now, active: true }
+      sim = newSim()
+      await setWorld($, back)
+    })
     await registerTools($)
     await openPane($)
     if (isMystery(back)) {
@@ -3313,7 +3378,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
       }
     }
     if (isIsland(back)) {
-      const caught = await islandCatchUp($, back, false)
+      const caught = await worldOp($, async () => islandCatchUp($, (await getWorld($)) ?? back, false))
       const is = (caught?.world ?? back).island!
       return {
         text: caught ? `Back on ${is.name}: day ${is.day}. The Morning Gazette is being written.` : `Back on ${is.name}, day ${is.day}.`,
@@ -3530,8 +3595,31 @@ const MAX_EXTRA_PATCHES = 3
  * leaves the earlier ones applied and says so.
  */
 export async function serveWorld($: EngineInterface, input: Record<string, unknown>, agentId?: unknown): Promise<{ deny: string } | { result: string }> {
-  const { roll, patches, ...first } = input
-  if (roll === undefined && patches === undefined) return servePatch($, input, agentId)
+  // What is clearly meant is put right before anything is read, so the dice and the damage see the same patch the board gets.
+  const mended: string[] = []
+  const json = mendJson(input)
+  if (json) { input = json.value; mended.push(json.note) }
+  let { roll, patches, ...first } = input
+  // What the dice decide between, beside the roll or as text: inside it when it can be read. What is lost with it is never lost in silence.
+  const given = { pass: (isPlain(roll) ? roll.pass : undefined) ?? first.pass, fail: (isPlain(roll) ? roll.fail : undefined) ?? first.fail }
+  if (first.pass !== undefined || first.fail !== undefined) {
+    const { pass: _pass, fail: _fail, ...rest } = first
+    void _pass; void _fail
+    if (isPlain(roll)) {
+      const parts = Object.fromEntries(Object.entries(given).flatMap(([k, v]) => { const p = plainOf(v); return p ? [[k, p]] : [] }))
+      if (typeof roll.dc === 'number' && Object.keys(parts).length) mended.push(`tidied: ${Object.keys(parts).map(k => `"${k}"`).join(' and ')} went inside the roll`)
+      roll = { ...roll, ...parts }
+    }
+    first = rest
+    input = { ...rest, ...(roll !== undefined ? { roll } : {}), ...(patches !== undefined ? { patches } : {}) }
+  }
+  if (roll === undefined && patches === undefined) {
+    const lost = given.pass !== undefined || given.fail !== undefined ? 'NOT done: "pass" and "fail" with no roll. Send a roll with a dc and put them inside it.' : ''
+    if (lost && !Object.keys(first).length) return { deny: lost }
+    const res = await servePatch($, input, agentId, undefined, mended)
+    return !lost ? res : 'deny' in res ? { deny: `${res.deny}\n${lost}` } : { result: `${res.result}\n${lost}` }
+  }
+  let undecided = ''
   let dice: Throws | undefined
   let needed = ''
   let branched: Record<string, unknown> | undefined
@@ -3545,13 +3633,17 @@ export async function serveWorld($: EngineInterface, input: Record<string, unkno
     // With a dc, the patch that matches the result lands after the main one (the model cannot know the number when it writes the call).
     const total = r.rolls[0]?.total // the main roll is first; `also` rolls are the foes' and never decide the outcome (#550)
     const branch = typeof rawDc === 'number' && typeof total === 'number' ? (total >= rawDc ? passPatch : failPatch) : undefined
-    if (branch && typeof branch === 'object' && !Array.isArray(branch)) branched = branch as Record<string, unknown>
+    branched = plainOf(branch)
+    const side = typeof rawDc !== 'number' ? (['pass', 'fail'] as const).find(k => given[k] !== undefined) : typeof total === 'number' ? (total >= rawDc ? 'pass' : 'fail') : undefined
+    if (side && !branched && given[side] !== undefined) undecided = typeof rawDc !== 'number' ? 'NOT done: "pass" and "fail": the roll had no dc. The roll stands: send what it decides now, without a roll.' : `NOT done: "${side}" could not be read. The roll stands: send that part again, without a roll.`
     if (typeof rawDc === 'number' && typeof total === 'number') needed = ` Needed ${rawDc}: ${total >= rawDc ? 'success' : 'failure'}.`
   }
   const extra = Array.isArray(patches) ? patches.slice(0, MAX_EXTRA_PATCHES) : []
   const badList = patches !== undefined && !Array.isArray(patches)
-  const written = badList ? [] : [...(Object.keys(first).length > 0 || (extra.length === 0 && !branched) ? [first] : []), ...(branched ? [branched] : []), ...extra]
   const world = await getWorld($)
+  const mend = (p: unknown): unknown => { if (!world) return p; const m = mendRaw(p, world); mended.push(...m.notes); return m.raw }
+  if (branched) branched = mend(branched) as Record<string, unknown>
+  const written = badList ? [] : [...(Object.keys(first).length > 0 || (extra.length === 0 && !branched) ? [mend(first)] : []), ...(branched ? [branched] : []), ...extra.map(mend)]
   // An update that was only a guess at what the dice would do is nothing now, and must not hold up the ones after it.
   const list = world && dice?.blows.length ? written.map(p => {
     const kept = diceOwnHp(p, world, dice!.blows)
@@ -3593,10 +3685,17 @@ export async function serveWorld($: EngineInterface, input: Record<string, unkno
     }
     lines.push(beats.length > 1 ? `Patch ${i + 1}: ${res.result}` : res.result)
   }
+  if (undecided) lines.push(undecided)
+  if (mended.length) lines.push(placeReceipt(mended))
   return { result: lines.join('\n') }
 }
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** A part of a call that may have come as text; undefined when it cannot be read. */
+function plainOf(v: unknown): Record<string, unknown> | undefined {
+  if (typeof v !== 'string') return isPlain(v) ? v : undefined
+  try { const p: unknown = JSON.parse(v); return isPlain(p) ? p : undefined } catch { return mendJson({ __unparsedToolInput: v })?.value }
+}
 /** Whether a patch as the model wrote it reads, and claims an outcome on this board. */
 const claimsOn = (raw: unknown, world: TabletopWorld): boolean => { const p = isPlain(raw) ? parsePatch(raw) : null; return !!p?.ok && claims(p.patch, world) }
 
@@ -3696,6 +3795,7 @@ async function settleDamage($: EngineInterface, blows: readonly Blow[], alone: b
 /** What `loudroll_draw` needs of this session (./drawtool). */
 const drawIo = ($: EngineInterface, agentId: unknown): DrawIO => ({
   on: () => drawsOn($),
+  things: () => drawsThings($),
   model: () => callerModel($, agentId),
   take: async () => drawCalls.take(await $.clock.now()),
   alone: fn => worldOp($, fn),
@@ -3719,16 +3819,18 @@ const drawIo = ($: EngineInterface, agentId: unknown): DrawIO => ({
 })
 
 /** `cite`: the rolls a hosted table's update stands on, when the caller knows better than the dice's own record. */
-function servePatch($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[]): Promise<{ deny: string } | { result: string }> {
-  return worldOp($, () => patchBoard($, input, agentId, cite))
+function servePatch($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[], tidied: readonly string[] = []): Promise<{ deny: string } | { result: string }> {
+  return worldOp($, () => patchBoard($, input, agentId, cite, tidied))
 }
-async function patchBoard($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[]): Promise<{ deny: string } | { result: string }> {
+async function patchBoard($: EngineInterface, input: Record<string, unknown>, agentId: unknown, cite: readonly string[] | undefined, tidied: readonly string[]): Promise<{ deny: string } | { result: string }> {
   const world = await getWorld($)
   let clueText = ''
   if (!world || !world.active) {
     void obsReport($, world, [{ kind: 'tool-refused', severity: 'info', detail: 'loudroll_world was called with no active campaign' }])
     return { deny: 'No active Loudroll campaign. The player starts one with /loudroll-start (or /loudroll-resume).' }
   }
+  const mended = mendRaw(input, world)
+  if (isPlain(mended.raw)) input = mended.raw
   // World growth: a campaign on a game pack mints only from the pack's parts (names screened like pack text).
   const loaded = input.define !== undefined ? filePackOf(world) : null
   if (loaded) {
@@ -3743,7 +3845,14 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   const hosting = await getHost($)
   const onlyInLine = !draws ? '' : hosting && !hosting.state.ended ? '(The drawing in the patch was left out: the game makes the pictures.)' : '(The drawing in the patch was left out: loudroll_draw draws.)'
   if (leftOut && !Object.keys(kept).length) return { result: `Nothing changed. ${onlyInLine}`.trim() }
-  const parsed = parsePatch(kept)
+  let parsed = parsePatch(kept)
+  // One bad item does not cost the board and a round trip: what reads and applies lands, the rest is named (packages/world salvage.ts).
+  // Where the party is cannot be left out: everything after it would stand in the wrong place.
+  let left: Left[] = [], unnamed: readonly string[] = []
+  if (!parsed.ok) {
+    const part = readable(kept)
+    if (part?.patch && !part.left.some(l => l.place)) { left = part.left; parsed = { ok: true, patch: part.patch, notes: part.notes } }
+  }
   if (!parsed.ok) {
     void obsReport($, world, [{ kind: 'patch-rejected', severity: 'warn', detail: `patch rejected: ${parsed.errors.join('; ').slice(0, 300)}` }])
     return { deny: `Patch rejected, nothing changed:\n- ${parsed.errors.join('\n- ')}\nCurrent world (fix it from this, one resend):\n${summarize(world)}` }
@@ -3758,6 +3867,19 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   if (artFix.note) { parsed.patch = artFix.patch; parsed.notes = [...(parsed.notes ?? []), artFix.note] }
   const wrongArt = tuckawayArtMisuse(world, parsed.patch)
   if (wrongArt) return { deny: `Patch rejected, nothing changed:\n- ${wrongArt}` }
+  const { clue: _found, ...asked } = parsed.patch
+  void _found
+  if (Object.keys(asked).length) {
+    const fits = applyPatch(world, autoPlace(world, asked, { floor: true }).patch)
+    const part = fits.ok ? null : applicable(world, asked)
+    if (part?.changed && part.patch && !part.left.some(l => l.place)) {
+      // A figure already named is not named again for what that left it without.
+      left = [...left, ...part.left.filter(p => !left.some(l => l.what.startsWith(`${p.what} `)))]
+      parsed.patch = { ...part.patch, ...(clues ? { clue: clues } : {}) }
+      parsed.notes = [...(parsed.notes ?? []), ...(part.notes ?? [])]
+      unnamed = part.unnamed ?? []
+    }
+  }
   // The dice know which blows missed (#755), so the board says MISS for those, and never for one that landed.
   const thrown = await thrownNow($)
   const marked = markStrikes(parsed.patch, world, thrown)
@@ -3776,7 +3898,7 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   const { clue: _clue, ...body } = parsed.patch
   void _clue
   const hasBody = Object.keys(body).length > 0
-  const placed = hasBody ? autoPlace(world, body, { floor: true }) : { patch: body, notes: [] as string[], rules: [] as string[], drew: [] as string[] }
+  const placed = hasBody ? autoPlace(await walkedWorld($, world), body, { floor: true }) : { patch: body, notes: [] as string[], rules: [] as string[], drew: [] as string[] }
   const applied = hasBody ? applyPatch(world, placed.patch) : { ok: true as const, world, notes: [] as string[] }
   if (applied.ok && clues) {
     const found = revealClues(applied.world, clues)
@@ -3820,7 +3942,8 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   } else if (hasBody) mirrorDo(m => m.queuePatch(placed.patch))
   const mys = isMystery(next) ? `\n${clueText ? clueText + '\n' : ''}${boardLine(next)}` : ''
   // Words the board could not show (an unknown verb, a style it has no picture for, a place word, a field the place name filled in) are never errors: they come back as one block (with the matching place word lists, only for a place word that missed), and go to the log.
-  const shown = [...new Set([...(parsed.notes ?? []), ...placed.rules, ...applied.notes])].slice(0, MAX_NOTES)
+  const shown = [...new Set([...tidied, ...mended.notes, ...(parsed.notes ?? []), ...placed.rules, ...applied.notes])].slice(0, MAX_NOTES)
+  if (left.length) void obsReport($, world, [{ kind: 'observer', severity: 'info', detail: `left out: ${left.map(l => `${l.what}: ${l.why}`).join('; ')}`.slice(0, 300) }])
   if (shown.length) void obsReport($, world, [{ kind: 'observer', severity: 'info', detail: shown.join('; ').slice(0, 300) }])
   const receipt = placeReceipt(shown)
   // #312: the chat prints this answer to the player, so it is one short line unless the board said something the Game Master needs.
@@ -3830,18 +3953,24 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   try {
     // Not while the table is paused: a drawing would be dropped, and the story is being led away.
     const draw = drawsIn(next) && (await drawsOn($)) && !keepsCards(await callerModel($, agentId)) && !(hosting && !hosting.state.ended && hosting.state.paused)
-    const words = worldCastLooks(next)
+    const words = worldCastLooks(next), things = draw && (await drawsThings($)), opts = { words, things }
     // At a hosted table the Game Master has no draw tool (registerDraw) and nothing to do about a card.
     const drawnForIt = draw && !!hosting && !hosting.state.ended
-    if (draw) owedArt.note(toDraw(world, next, words))
-    if (!drawnForIt) { card = cardNote(world, next, { words, draw }); if (draw) order = drawNote(world, next, { words }) }
+    owedArt.nameless(next.entities.filter(e => unnamed.includes(e.id)))
+    if (draw) owedArt.note(toDraw(world, next, opts))
+    if (!drawnForIt) { card = cardNote(world, next, { ...opts, draw }); if (draw) order = drawNote(world, next, opts) }
+    // It gets its picture: said in the order, or nothing the Game Master has to know (#688).
+    if (things) placed.drew = placed.drew.filter(line => !line.includes('a paper card with its name'))
   } catch { /* the board is already saved */ }
   // The order to draw is the first line: under the dice and the board's news a quick Game Master read past it.
-  return { result: `${order ? `${order}\n` : ''}Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${heldBack ? `\n${heldBack}` : ''}${card ? `\n${card}` : ''}${leftOut && onlyInLine ? `\n${onlyInLine}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
+  return { result: `${order ? `${order}\n` : ''}Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${left.length ? `\n${leftLine(left)}` : ''}${heldBack ? `\n${heldBack}` : ''}${card ? `\n${card}` : ''}${leftOut && onlyInLine ? `\n${onlyInLine}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
 }
 
 /** loudroll_case: seal / review / notes / accuse. Only "review" (for the GM) ever returns the sealed truth before the case closes. */
-export async function serveCase($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+export function serveCase($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+  return worldOp($, () => caseStep($, input))
+}
+async function caseStep($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
   const world = await getWorld($)
   if (!world || !world.active) return { deny: 'No active Loudroll campaign. The player starts a mystery with /loudroll-start mystery.' }
   if (!isMystery(world)) return { deny: 'This campaign is not a murder mystery. The player starts one with /loudroll-start mystery.' }
@@ -4242,7 +4371,7 @@ export const register: Register = on => {
   })
 
   // A RegExp matcher, like loudroll_case. A drawing is not the story moving: no turn, beat or clock counts it.
-  on('tool.call', { tool: new RegExp(`^${DRAW_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_draw', () => { owedArt.tried((e as { things?: unknown }).things); return serveDraw(drawIo($, (e as { agentId?: unknown }).agentId), stripReserved(e as unknown as Record<string, unknown>)) }))
+  on('tool.call', { tool: new RegExp(`^${DRAW_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_draw', async () => { const w = await getWorld($); owedArt.tried((e as { things?: unknown }).things, id => (w ? propMeant(w, id) : undefined)); return serveDraw(drawIo($, (e as { agentId?: unknown }).agentId), stripReserved(e as unknown as Record<string, unknown>)) }))
 
   on('tool.call', { tool: TOOL_ROLL }, async ($, e) => guarded($, 'tool.call loudroll_roll', () => { telling(e); return serveRoll($, stripReserved(e as Record<string, unknown>)) }))
 
@@ -4400,7 +4529,8 @@ export const register: Register = on => {
         )
       }
       const { Svg } = $.ui.resolve(e)
-      const v = svgHud(model, Math.min(900, columns * 7.6), rowsAllowed, packStyleOf(w))
+      const shown = w.drawings ? await shownWorld($, w) : w
+      const v = svgHud(model, Math.min(900, columns * 7.6), rowsAllowed, packStyleOf(w), item => bagArt(shown, item))
       const issues = detectHudOverflow({ surface: e.surface, columns, rows: v.rows, cells: model.cells.length, dropped: v.dropped, truncated: v.truncated })
       if (issues.length) void obsReport($, w, issues)
       const art = <Svg source={v.svg} alt={hudAlt(model)} width={v.width} height={v.height} />
@@ -4500,14 +4630,14 @@ export const register: Register = on => {
       // No campaign yet on a graphical surface: still draw the empty lamplit table rather than leave the pane blank.
       const w = stored ?? newWorld('Loudroll')
       const t0 = Date.now()
-      syncSim(sim, w)
-      if (stalled) for (let i = 0; i < CATCH_UP_TICKS; i++) stepSim(sim, w)
+      const walked = await walkedWorld($, w)
+      syncSim(sim, walked)
+      if (stalled) for (let i = 0; i < CATCH_UP_TICKS; i++) stepSim(sim, walked)
       // The characters players built (#355): the seats' looks when hosting, the saved one when solo; every NPC's look from its words (#390).
       const looks = !stored ? {} : { ...worldCastLooks(w), ...(w.entities.some(x => x.kind === 'hero') ? paneLooks(w, { ...(hs ? { seats: hs.seats } : {}), mine: await savedLook($) }) : {}) }
       // How far the clock is into the next tick: the frame slides bodies between their last two tiles (#382).
       const sub = stalled ? 1 : Math.min(1, Math.max(0, (gateClock.now() - lastStep) / TICK_MS))
-      // Switched off, what was drawn while it was on is not shown either (#750).
-      const f = frameOf(sim, (await drawsOn($)) ? { ...w, drawAnything: true } : w.drawings ? stripWorldDrawings(w) : w, looks, sub, [], stored ? paneWaiting(w, hs?.seats) : [])
+      const f = frameOf(sim, await shownWorld($, w), looks, sub, [], stored ? paneWaiting(w, hs?.seats) : [])
       if (light) {
         return (
           <Box flexDirection="column">

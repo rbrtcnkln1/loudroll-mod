@@ -68,7 +68,7 @@ export const COMMANDS: readonly LoudrollCommand[] = [
   { name: 'loudroll-table-round', sub: 'round', group: 'Play with friends', description: 'Open the first round (then rounds run by themselves), or play the open one now', argumentHint: '[seconds | now]', game: 'table' },
   { name: 'loudroll-table-drop', sub: 'drop', group: 'Play with friends', description: "Throw away a player's queued move before the round runs", argumentHint: '<name>', game: 'table' },
   { name: 'loudroll-table-auto', sub: 'auto', group: 'Play with friends', description: 'Turn automatic rounds on or off: the table keeps playing by itself', argumentHint: '[on|off]', game: 'table' },
-  { name: 'loudroll-table-undraw', sub: 'undraw', group: 'Play with friends', description: "Take Claude's drawing off a creature; its name card stays", argumentHint: '<name>', game: 'table' },
+  { name: 'loudroll-table-undraw', sub: 'undraw', group: 'Play with friends', description: "Take Claude's drawing off a creature or a thing; its name card stays", argumentHint: '<name>', game: 'table' },
   { name: 'loudroll-table-unpause', sub: 'unpause', group: 'Play with friends', description: 'Resume the table after a pause', game: 'table' },
   { name: 'loudroll-table-retry', sub: 'retry', group: 'Play with friends', description: 'Wake the Game Master again if it stopped mid-round', game: 'table' },
   { name: 'loudroll-table-world', sub: 'world', group: 'Play with friends', description: 'Describe your world so the Game Master keeps to it', argumentHint: '<a few sentences about the place, mood and people>', game: 'table' },

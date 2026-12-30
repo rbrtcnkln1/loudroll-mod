@@ -14,7 +14,7 @@ import type { TabletopPatch, TabletopRoll, TabletopWorld } from '../../types'
 import type { MysteryTableState } from '../hostmystery'
 import { MAX_CUTS, withoutRefused } from './refused'
 import { waitingOn, wordsIn, type AutoState } from './autoflow'
-import { MAX_DEFINE, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
+import { MAX_DEFINE, bagName, carried, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
 
 export const POLL_MS = 2000
 /** Between rounds with nobody waiting to be admitted there is nothing to hurry for; every poll is a billed relay request (S4). */
@@ -47,6 +47,8 @@ export type HostState = {
   canPlay?: true
   /** The relay keeps drawings (#688): the draw tool is offered at this table. */
   draws?: true
+  /** It draws creatures only: items and props keep their name cards (`DRAW_THINGS`, #688). */
+  creaturesOnly?: true
   /** This table was handed to this host, who was a player: they keep that seat and are offered no second one. */
   tookOver?: true
   v: 1
@@ -616,7 +618,7 @@ export class Host {
       try {
         const res = await this.client.pushEvents(item.events, item.key, s.holder)
         // Every answer says whether drawings are kept, so switching them off reaches this table with the next push (#750).
-        if (typeof res.draws === 'boolean') { if (res.draws) s.draws = true; else delete s.draws }
+        if (typeof res.draws === 'boolean') { if (res.draws) s.draws = true; else delete s.draws; hearThings(s, res.things) }
         if (res.draw_limit) this.undrawn.push(...drawingsIn(item.events))
         s.relaySeq = Math.max(s.relaySeq, res.seq)
         if (item.worldSeq !== undefined) s.worldSeq = Math.max(s.worldSeq, item.worldSeq)
@@ -664,8 +666,14 @@ const passesPause = (item: Outgoing): boolean => item.events.every(ev => ev.type
 /** A patch that draws and does nothing else, as the draw tool sends it. */
 const onlyDraws = (ev: HostEvent): boolean => ev.type === 'patch' && Object.keys(ev.patch as object).length > 0 && Object.keys(ev.patch as object).every(k => k === 'drawings' || k === 'ready')
 
+/** Whether it draws items and props too: said with every "drawings are on" (#688). */
+function hearThings(s: HostState, things: boolean | undefined): void {
+  if (things === false) s.creaturesOnly = true
+  else delete s.creaturesOnly
+}
 /** What a lease says about the relay: whether it seats the host (#682), and whether it keeps drawings (#688), which it stops saying when off (#750). */
-function heard(s: HostState, lease: { hostHero?: boolean; drawings?: boolean }): void {
+function heard(s: HostState, lease: { hostHero?: boolean; drawings?: boolean; things?: boolean }): void {
+  hearThings(s, lease.things)
   if (lease.hostHero) s.canPlay = true
   if (lease.drawings) s.draws = true
   else delete s.draws
@@ -737,9 +745,16 @@ export function boardPushes(world: TabletopWorld): TabletopPatch[][] {
   return [...minted, [{ scene: scene! }, ...walk.map(go => ({ go })), rest]]
 }
 
-/** A game as it opens to friends: the drawing of a creature that has left goes, here too, so both screens show the same if it comes back (#750). */
+/** Whose drawing is kept by name only: they were on the board and are not now. */
+const goneFrom = (world: TabletopWorld): string[] => Object.keys(world.drawnAhead ?? {}).filter(id => Object.hasOwn(world.drawnFor ?? {}, id) && !world.entities.some(e => e.id === id))
+
+/**
+ * A game as it opens to friends: the drawing of a creature that has left goes, here too, so both screens show the same if it
+ * comes back (#750). What a hero carries stays: the bag is on this screen only (#688).
+ */
 export function forgetGone(world: TabletopWorld): TabletopWorld {
-  const gone = Object.keys(world.drawnAhead ?? {}).filter(id => Object.hasOwn(world.drawnFor ?? {}, id) && !world.entities.some(e => e.id === id))
+  const bag = carried(world)
+  const gone = goneFrom(world).filter(id => !bag.has(bagName(world.drawnFor![id]!)))
   return gone.reduce((w, id) => undraw(w, id).world, world)
 }
 
@@ -748,12 +763,21 @@ export function drawingPatches(world: TabletopWorld): TabletopPatch[] {
   const own = world.drawings ?? {}
   const wants = new Map<string, string>()
   for (const e of world.entities) if (!e.dead && e.drawing && Object.hasOwn(own, e.drawing)) wants.set(e.id, e.drawing)
-  for (const [thing, id] of Object.entries(forgetGone(world).drawnAhead ?? {})) if (!world.entities.some(e => e.id === thing) && Object.hasOwn(own, id)) wants.set(thing, id)
+  const gone = new Set(goneFrom(world))
+  for (const [thing, id] of Object.entries(world.drawnAhead ?? {})) if (!gone.has(thing) && !world.entities.some(e => e.id === thing) && Object.hasOwn(own, id)) wants.set(thing, id)
   const pairs = [...wants]
-  return Array.from({ length: Math.ceil(pairs.length / 8) }, (_, i) => {
+  // What a hero carries is nobody's on the board, and only a name says whose the drawing is: so each is put down and taken up
+  // again in one patch, and the relay knows it by name as this screen does (#688).
+  const bag = carried(world)
+  const carriedOn = [...gone].filter(id => bag.has(bagName(world.drawnFor![id]!)) && Object.hasOwn(own, world.drawnAhead![id]!)).slice(0, 8)
+  const carry: TabletopPatch[] = carriedOn.length ? [{
+    drawings: Object.fromEntries(carriedOn.map(id => [world.drawnAhead![id]!, own[world.drawnAhead![id]!]!])), ready: Object.fromEntries(carriedOn.map(id => [id, world.drawnAhead![id]!])),
+    entities: carriedOn.map((id, i) => ({ id, name: world.drawnFor![id]!, kind: 'item', sprite: 'evidence', x: i, y: 9 })), remove: carriedOn,
+  }] : []
+  return [...carry, ...Array.from({ length: Math.ceil(pairs.length / 8) }, (_, i) => {
     const some = pairs.slice(i * 8, i * 8 + 8)
     return { drawings: Object.fromEntries(some.map(([, id]) => [id, own[id]!])), ready: Object.fromEntries(some) }
-  })
+  })]
 }
 
 /** A fresh opaque id for this client's seat lease. */
