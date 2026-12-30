@@ -9,9 +9,9 @@
 import { normalizeRelayUrl, RelayClient, RelayError } from '../host/client'
 import type { SpectatorLink } from '../host/client'
 import type { Fetch, HostEvent, RollRecord } from '../host/client'
-import { drawingPatches, newRollId, rollRecord, syncPatch } from '../host/host'
+import { boardPushes, drawingPatches, drawingsIn, forRelay, newRollId, rollRecord } from '../host/host'
+import type { Undrawn } from '../host/host'
 import type { TabletopRoll, TabletopWorld } from '../../types'
-import { wirePatch } from '../vendor.js'
 
 /** Pushes are at most this far apart (the hard ceiling is 2 a second); everything queued meanwhile rides in the same push. */
 export const PUSH_MS = 500
@@ -80,9 +80,11 @@ export type MirrorState = {
   /** Events the relay refused (the mirror drifted); a resync follows. */
   rejected: number
   needsSync: boolean
+  /** The relay keeps drawings (#750), as it last said: the one switch that also turns the draw tool on for a solo game. */
+  draws?: boolean
 }
 
-export type FlushResult = { pushed: number; resync: boolean; error: string | null; intents: MirrorIntent[] }
+export type FlushResult = { pushed: number; resync: boolean; error: string | null; intents: MirrorIntent[]; /** Drawings the relay left out over its limit (#750). */ undrawn?: Undrawn[] }
 
 export class Mirror {
   readonly client: RelayClient
@@ -100,7 +102,7 @@ export class Mirror {
     const m = new Mirror(fetch, {
       v: 1, relay, campaignId: made.campaignId, hostToken: made.hostToken, watchUrl: made.watchUrl, title: o.title,
       queue: [], inflight: null, singles: [], n: 0, nextAt: o.now, errors: 0, lastError: null, ended: null,
-      viewers: 0, viewersAt: o.now, holdSince: null, turnDone: false, urgent: false, opened: false, rejected: 0, needsSync: false,
+      viewers: 0, viewersAt: o.now, holdSince: null, turnDone: false, urgent: false, opened: false, rejected: 0, needsSync: false, draws: made.draws === true,
     })
     return m
   }
@@ -143,7 +145,10 @@ export class Mirror {
     if (q.length > MAX_QUEUED) { q.splice(0, q.length - MAX_QUEUED); this.state.needsSync = true }
   }
   /** `placed` is the patch the world applied (the same one a hosted table sends). */
-  queuePatch(patch: unknown): void { this.push({ type: 'patch', patch: wirePatch(patch) }) } // the relay refuses resolved drawings (wire.ts)
+  queuePatch(patch: unknown): void {
+    const sent = forRelay(patch, this.state.draws === true) // resolved drawings go as words (wire.ts), and none where none is kept
+    if (sent !== null) this.push({ type: 'patch', patch: sent })
+  }
   queueGame(data: unknown): void { this.push({ type: 'game', data }) }
   queueNarration(text: string): void {
     const t = text.trim()
@@ -155,9 +160,13 @@ export class Mirror {
   /** Replaces whatever the relay shows with the whole present: the scene and every living entity. */
   queueSync(world: TabletopWorld): void {
     this.state.needsSync = false
-    const p = syncPatch(world)
+    // Not what was minted in play: the page got that live, and a place the relay refuses a second time would loop the resync.
+    const patches = boardPushes(world).flat().filter(p => !p.define)
+    if (!patches.length) return
     // (the hosted table's "The table opens to friends." line is not true of a solo game)
-    if (p) { const { log: _log, ...rest } = p as typeof p & { log?: unknown }; this.queuePatch(rest); for (const d of drawingPatches(world)) this.queuePatch(d); this.flushSoon() }
+    for (const p of patches) { const { log: _log, ...rest } = p as typeof p & { log?: unknown }; this.queuePatch(rest) }
+    for (const d of drawingPatches(world)) this.queuePatch(d)
+    this.flushSoon()
   }
   /** The library and build state the page draws when no game is on screen (`{ front }`): the newest one wins, and it goes out at once. */
   queueFront(front: unknown, o: { urgent?: boolean } = {}): void {
@@ -209,6 +218,11 @@ export class Mirror {
           s.inflight = null
           out.pushed = batch.events.length
           if (typeof res.viewers === 'number') { s.viewers = res.viewers; s.viewersAt = now }
+          if (typeof res.draws === 'boolean') {
+            if (res.draws && !s.draws) s.needsSync = true // switched on: the page is sent the drawings it did not get
+            s.draws = res.draws
+          }
+          if (res.draw_limit) out.undrawn = drawingsIn(batch.events)
           if (res.resync === true) s.needsSync = true
           if (Array.isArray(res.intents)) out.intents = res.intents
         } catch (e) {

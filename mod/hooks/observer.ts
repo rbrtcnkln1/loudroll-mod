@@ -25,7 +25,7 @@ export type Kind =
   | 'entity-not-drawn' | 'entity-off-board' | 'entity-bad-sprite' | 'drawn-not-in-world'
   | 'text-truncated' | 'pane-blank' | 'hud-nobody' | 'hud-overflow'
   | 'patch-rejected' | 'tool-refused' | 'stuck-animation' | 'frame-spike' | 'dropped-ticks' | 'watchdog-restart'
-  | 'lamplight-rule' | 'hook-error' | 'turn-count' | 'silent-turn' | 'silent-move' | 'observer'
+  | 'lamplight-rule' | 'hook-error' | 'turn-count' | 'silent-turn' | 'silent-move' | 'save-stuck' | 'observer'
 
 /** What a detector finds. */
 export type Issue = { kind: Kind; severity: Severity; detail: string; entities?: string[] }

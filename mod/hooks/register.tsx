@@ -33,7 +33,7 @@ import {
 } from './vendor.js'
 import { GAME_PACK_IDS, MODE_PACKS, PackLoadError, builtinPack, growthBlock, loadPackText, packHudDecl, resolveDefine, sleepTurnsOf, storyPrompt, styleIdOf, titlesOf } from './vendor.js'
 import { buildRecap, recapLines, recapRoll } from './vendor.js'
-import { cardNote, keepsCards } from './vendor.js'
+import { boardCards, cardNote, drawCounter, drawNote, toDraw, undraw, keepsCards, stripInlineDrawings, stripWorldDrawings } from './vendor.js'
 import { claims, figureOf, foldPatches, markStrikes, rollsFor, splitClaims, verdict } from './vendor.js'
 import type { Thrown } from './vendor.js'
 import { DEFAULT_TABLE_RATING, ratingFloorLine, stripRoundHeader } from './vendor.js'
@@ -44,7 +44,8 @@ import type { Campaign } from './vendor.js'
 import { createCommand, keepCommand, PACK_TOOL, PACK_TOOL_SPEC, servePack } from './create'
 import { COMMANDS, FRONT_COMMAND, GAMES, HELP_COMMAND, UPDATE_COMMAND, commandHelp, commandLine, startRoute } from './commands'
 import { createDrawGate, gateClock } from './draw'
-import { DRAW_TOOL, DRAW_TOOL_SPEC, drawsIn, serveDraw, type DrawIO } from './drawtool'
+import { ASK_EFFORT, ASK_TIMEOUT_MS, ASK_TOKENS, askDrawing, owedDrawings, type AskIO, type Owed } from './drawask'
+import { DRAW_TOOL, DRAW_TOOL_SPEC, drawsIn, serveDraw, takeOff, type DrawIO } from './drawtool'
 import { stripMechanics, stripMetaNotes, stripStaging } from './narration'
 import { SOUND_STORE_KEY, musicCommand, interactiveEntrypoint, knowsSession, setInteractive, soundCommand, soundHold, soundRelease, soundStep, soundStop } from './sound'
 import { STORY_KEY, noteTelling, storySoFar } from './story'
@@ -62,7 +63,7 @@ import type { Draft, Out as CampaignOut } from './build'
 import { buildCallOf } from './build'
 import { SKETCH_FRAME_MS, placesSvg, stripLine, stripSvg, workingSvg } from './buildview'
 import { BUILD_COMMAND, CAMPAIGN_TOOL, CAMPAIGN_TOOL_SPEC, buildCommand, readCampaign, serveCampaign } from './build'
-import { CHARACTER_TOOL, CHARACTER_TOOL_SPEC, CHARACTER_WORDS_TOOL_SPEC, characterCommand, loadCharacterLook, lookLine, paneLooks, paneWaiting, serveCharacter } from './character'
+import { CHARACTER_TOOL, CHARACTER_TOOL_SPEC, CHARACTER_WORDS_TOOL_SPEC, characterCommand, loadCharacterLook, lookLine, ownCharacters, paneLooks, paneWaiting, serveCharacter } from './character'
 import type { CharacterStore } from './character'
 import type { CharacterLook } from './vendor.js'
 import type { PackIO } from './create'
@@ -73,7 +74,8 @@ import { ISLAND_TITLES, ISLAND_TOOL_DESCRIPTION, ISLAND_TOOL_SCHEMA, islandActio
 import { RelayError, hostFailureText, normalizeRelayUrl } from './host/client'
 import { PASS_REUSE_MS, computerLabel, fetchHostPass, linkText, needsLink, parseAccount, pollLink, prepareHost, siteForRelay, startLink, writePrivate, type Account } from './host/account'
 import { briefBlock, cleanBrief, displayName } from './host/escape'
-import { Host, drawingPatches, syncPatch } from './host/host'
+import { Host, forgetGone } from './host/host'
+import { storyInInput, untold } from './host/telling'
 import { TYPING_HOLD_MS, autoLine, autoOf, autoStep, noteHold } from './host/autoflow'
 import type { AutoState, HostSession } from './host/autoflow'
 import { Mirror, PUSH_MS as MIRROR_PUSH_MS, viewLink, type MirrorIntent } from './mirror/mirror'
@@ -84,7 +86,7 @@ import { CASE_ROUND_SECONDS, detectiveNames, gameEvents, hostableMystery, hosted
 import type { MysteryTableState } from './hostmystery'
 import { hostTable, parseMysteryCommand, randomSalt, restoreTable } from './vendor.js'
 import type { HostedTable } from './vendor.js'
-import type { HostState } from './host/host'
+import type { HostState, Undrawn } from './host/host'
 import { deferToolOutsideMode, profileOf, wantsHudPrompt, worldSchemaFor } from './toolprofile'
 import { PerfRecorder, parsePerfArgs, perfReport } from './perf'
 import type { PerfTurn } from './perf'
@@ -94,7 +96,7 @@ import { isCompactUnsupported, isRecapRequest, RECAP_EVERY, RECAP_IDLE_MS, RECAP
 import { handbackFrom, handOf, recentBlock } from './host/handover'
 import { handAnswered, handNotice, handTick, handTurn, handWake, startNextGm } from './host/handrun'
 import type { HandIo } from './host/handrun'
-import { DM_AGENT_TYPE, gmTools, LOCKED_REASON, REPORT_REFUSED, lockdownDecision } from './host/lockdown'
+import { DM_AGENT_TYPE, GAME_TOOLS, gmTools, LOCKED_REASON, REPORT_REFUSED, lockdownDecision } from './host/lockdown'
 import { looksLikeHostReport } from './host/report'
 import { HERO_COMMAND, HERO_OFFER, heroCommand, hostHeroOf, hostSeatOf, reservedHeroOf, type HeroIo, type KeptHero } from './host/ownhero'
 import {
@@ -216,15 +218,117 @@ async function showsCutOuts($: Ctx): Promise<boolean> {
   }
   return paperOn
 }
-/** Whether drawing is on for this game (#688): a hosted table goes by its relay's switch, a solo game by this session's. */
+/**
+ * Whether drawing is on for this game (#688). A hosted table goes by its relay's switch. A solo game goes by the same switch,
+ * which the relay of its browser view says with every answer (#750), or by this session's LOUDROLL_DRAW_ANYTHING=1.
+ */
 async function drawsOn($: EngineInterface): Promise<boolean> {
   const s = await hostSnapshot($)
-  return s && !s.ended ? s.draws === true : showsCutOuts($)
+  return s && !s.ended ? s.draws === true : mirror?.state.draws === true || showsCutOuts($)
+}
+/**
+ * Offers the draw tool: in a game played alone. At a table hosted from here nobody has it, and the plugin asks for every picture
+ * once the story is out (drawOwed): with the tool, the Game Master put a line about the creature where the story goes, friends
+ * read that as the story, and the next round opened before the real one (live games, 2026-12-29).
+ */
+async function registerDraw($: EngineInterface): Promise<void> {
+  const s = await hostSnapshot($)
+  if (!s || s.ended) await registerSpec($, DRAW_TOOL_SPEC, false)
+}
+/** The relay said drawing is on after the game's tools were registered: the draw tool is offered now. */
+async function offerDraw($: EngineInterface): Promise<void> {
+  const w = await getWorld($)
+  if (w?.active && drawsIn(w) && (await drawsOn($))) await registerDraw($)
+}
+/** The draw calls of this session, counted so a turn and an hour take only so many (#750). The relay counts too. */
+const drawCalls = drawCounter()
+/** A story that went to the friends out of a draw call: its round (0: the opening), and that round's prompt for a hand-over. */
+type Told = { round: number; text: string; prompt: string | null }
+/** A turn that draws (#750), by its loop and id: what it told the friends so far, and the story that waits for the dice. */
+type DrawTurn = { told: Told[]; waiting: string[] }
+const drawTurns = new Map<string, DrawTurn>()
+/** The newest turn of each agent that has begun to write, by agent. */
+const agentAt = new Map<string, string>()
+/** What stands on the board as a name card and nobody has drawn yet (./drawask). */
+const owedArt = owedDrawings()
+/** How long a round that was sent while the Game Master was still drawing the last one may go without a turn of its own. */
+const LATE_TURN_MS = 20_000
+const turnKey = (e: { agentId?: unknown; turnId?: unknown }) => `${String(e.agentId ?? '')}|${String(e.turnId)}`
+/** Calls that throw dice or change the board: a story in the same answer waits until they are done. */
+const MOVES_TABLE: readonly string[] = GAME_TOOLS.filter(t => t !== 'mcp__loudroll__loudroll_look')
+
+/**
+ * The `story` of a draw call in a hosted Game Master's turn goes to the friends now, so they read it while the drawing is
+ * made, and the round counts as answered. Never waits for the network.
+ */
+async function tellAtDraw($: EngineInterface, e: { agentId?: string; turnId: string }, t: DrawTurn, story: string): Promise<void> {
+  const gm = await read($, gmRef)
+  const h = gm ? await getHost($) : null
+  if (!gm || !h || h.state.ended) return
+  const theirs = gm.mode === 'agent' ? !!e.agentId && (!gm.agentId || e.agentId === gm.agentId) : !e.agentId && gm.turnId === e.turnId
+  if (!theirs) return
+  const opening = !!gm.warming && !!gm.opening && (!h.state.told || (gm.lastRound === 0 && t.told.length > 0))
+  if (gm.warming && !opening && gm.lastRound === 0) return // the warm-up's own words are for nobody
+  if (h.state.hand?.phase && !gm.retry) return // nor are an agent's hand-over notes
+  const round = opening ? 0 : gm.lastRound
+  const text = untold(story, t.told.map(x => x.text), t.told.some(x => x.round === round))
+  if (!text || looksLikeHostReport(text)) return
+  if (!(await postNarration($, text, opening ? `opening${t.told.length || ''}` : `${round}:${e.turnId}:d${t.told.length}`, false))) return
+  t.told.push({ round, text, prompt: gm.retry?.prompt ?? null })
+  if (opening) h.state.told = true
+  else {
+    markAnswered(h, round)
+    if (gm.mode === 'agent') await patchGm($, () => ({ retry: null, stalled: false }))
+  }
+  await saveHost($)
+}
+/** Round `round` was in the Game Master's line when turn `after` ended. No turn since: the message was lost, and the host is told as for any other round without an answer. */
+async function stallIfSilent($: EngineInterface, round: number, after: string): Promise<void> {
+  const gm = await getGm($), h = await getHost($)
+  if (!h || h.state.ended || gm.mode !== 'agent' || gm.stalled || gm.retry?.roundId !== round || agentAt.get(gm.agentId ?? '') !== after) return
+  await patchGm($, () => ({ stalled: true }))
+  $.ui.toast(`Loudroll: the Game Master agent did not start on round ${round}. The table waits; /loudroll-table-retry wakes it again.`)
+  $.ui.invalidate('ui.render')
+}
+/**
+ * The story of this turn is with the players: everything that came in and still stands as a name card is drawn now, each by
+ * a request of its own (./drawask). Never awaited by a turn or a round: what goes wrong leaves the name card.
+ */
+async function drawOwed($: EngineInterface, agentId: unknown, story: string): Promise<void> {
+  const table = async () => { const h = await getHost($); return h && !h.state.ended ? h.state : null }
+  const at = (await table())?.campaignId ?? null
+  const open = async (o: Owed): Promise<boolean> => {
+    const t = await table(), w = await getWorld($)
+    if ((t?.campaignId ?? null) !== at || (t?.paused && !t.offline) || !w?.active || !drawsIn(w) || !(await drawsOn($))) return false
+    return boardCards(w, worldCastLooks(w)).some(e => e.id === o.id && e.name === o.name) && !(await drawIo($, agentId).own(w))(o.id)
+  }
+  { const t = await table(); if (t?.paused && !t.offline) return } // they stay owed: asked for after the first story once play goes on
+  const model = await callerModel($, agentId)
+  if (keepsCards(model) || !(await drawsOn($))) return
+  const now = await getWorld($)
+  if (!now?.active || !drawsIn(now)) return
+  // Also those that came before the table opened or while it was paused; not a player's own, nor one the host took the drawing off.
+  const own = await drawIo($, agentId).own(now)
+  const cards = toDraw({ ...now, entities: [] }, now, worldCastLooks(now)).filter(e => !own(e.id))
+  owedArt.at(`${at ?? ''}|${now.title}`)
+  owedArt.note(cards)
+  const clock = await $.clock.now()
+  const io: AskIO = {
+    draw: drawIo($, agentId),
+    open,
+    about: async o => { const w = await getWorld($); return { brief: w?.cast?.[o.id]?.brief, place: w?.scene.name } },
+    complete: async (system, prompt) => $.model.complete({ model, system, prompt, effort: ASK_EFFORT, maxTokens: ASK_TOKENS, timeoutMs: ASK_TIMEOUT_MS }),
+    again: async (o, sent) => owedArt.again(o, sent, await $.clock.now()),
+  }
+  await Promise.all(owedArt.take(o => cards.some(e => e.id === o.id && e.name === o.name), clock).map(async o => {
+    const went = await askDrawing(io, o, story).catch(err => `failed: ${String((err as Error)?.message ?? err)}`)
+    if (went !== 'drawn') void obsReport($, await getWorld($), [{ kind: 'observer', severity: 'info', detail: `drawing of ${o.id}: ${went}`.slice(0, 300) }])
+  }))
 }
 /** The model a tool call came from: the Game Master agent's own where it is one, else the session's. Unknown reads as ''. */
 async function callerModel($: EngineInterface, agentId: unknown): Promise<string> {
   try {
-    if (agentId) { const m = (await getGm($)).model; if (m) return m }
+    if (agentId) { const m = (await getGm($)).model; if (m && m !== 'inherit') return m } // 'inherit' is the session's own
     return await $.session.model()
   } catch { return '' }
 }
@@ -406,9 +510,12 @@ function fetchVia($: EngineInterface) {
     $.http.fetch(url, init ?? {}).then(r => ({ status: r.status, ok: r.ok, text: r.text }))
 }
 
+/** True while hosting stops: the table is out of module memory and not yet out of $.state, and must not be read back from there. */
+let unhosting = false
 /** The hosted campaign, from module memory or (after a reload) from $.state. */
 async function getHost($: EngineInterface): Promise<Host | null> {
   if (host) return host
+  if (unhosting) return null
   const s = (await read($, hostRef)) as unknown as HostState | null
   if (!s || s.v !== 1) return null
   host = new Host(fetchVia($), s)
@@ -454,24 +561,36 @@ async function patchGm($: EngineInterface, fn: (g: GmState) => Partial<GmState>)
 }
 
 /**
+ * How long the Game Master of a story table thinks before it plays (#508). Left to the session it was the largest part of a round: half
+ * of the time to the first dice. The stories read the same without it (docs/solutions/a-round-is-thinking-and-polls-2026-12-29.md).
+ * Measured on one pre-made adventure, so it is for the pre-made adventures only (`premadeAdventure`): Lamplight, the host's own
+ * campaigns, pack files, islands and mysteries keep the session's setting.
+ */
+const GM_EFFORT = 'low'
+const premadeAdventure = (w: TabletopWorld | null) => !w || ((w.mode ?? 'adventure') === 'adventure' && !w.campaign && (!w.pack || w.pack.path === BUILTIN_PACK_PATH))
+/**
  * Registers the Game Master agent: its only tools are the game's, and it gets no
  * CLAUDE.md. Answers the mode: 'agent' when the engine took it, else 'main'
  * (the fallback: the session's own Claude is the GM, under the lockdown).
  */
 async function registerGm($: EngineInterface, title: string, w: TabletopWorld | null = null): Promise<'agent' | 'main'> {
-  try {
-    await $.agent.register({
-      name: 'gm',
-      description: 'Loudroll Game Master for a hosted table. Started by the Loudroll plugin only.',
-      prompt: gmAgentPrompt(w, title),
-      tools: [...gmTools(isIsland(w), drawsIn(w) && (await drawsOn($)))],
-      omitClaudeMd: true,
-      maxTurns: 16,
-    })
-    return 'agent'
-  } catch {
-    return 'main'
+  const register = async (effort: { effort?: 'low' }) => {
+    try {
+      await $.agent.register({
+        name: 'gm',
+        description: 'Loudroll Game Master for a hosted table. Started by the Loudroll plugin only.',
+        prompt: gmAgentPrompt(w, title),
+        tools: [...gmTools(isIsland(w))], // no draw tool: see registerDraw
+        omitClaudeMd: true,
+        maxTurns: 16,
+        ...effort,
+      })
+      return true
+    } catch { return false }
   }
+  // A Claude Code that does not know `effort` refuses the whole agent: register it without, before giving up on having one.
+  if (premadeAdventure(w) && (await register({ effort: GM_EFFORT }))) return 'agent'
+  return (await register({})) ? 'agent' : 'main'
 }
 
 function startPoll($: EngineInterface) {
@@ -494,6 +613,8 @@ async function gmBusy($: EngineInterface): Promise<boolean> {
 }
 
 let ticking = false
+/** The last friend moved while a tick was under way: that tick may have read the moves before it, so another follows at once. */
+let woken = false
 async function hostTick($: EngineInterface): Promise<void> {
   if (ticking) return
   ticking = true
@@ -505,19 +626,35 @@ async function hostTick($: EngineInterface): Promise<void> {
     await tendHostHero($, h).catch(() => undefined)
     await linkWhenRefused($, h, now).catch(() => undefined)
     const r = await hostOp(() => h.poll(now))
+    await undrawHere($, h.takeUndrawn(), (p, seq) => h.queuePatch(p, seq, { entities: [] }))
+    { const line = h.takeLeftOut(); if (line) $.ui.toast(line) }
     if (r.joined.length) $.ui.toast(`Loudroll: ${r.joined.map(displayName).join(', ')} asked to join. /loudroll-table-admit <name> or /loudroll-table-kick <name>.`)
     if (r.safety) await wakeForSafety($, h.state.round?.id ?? 0, r.safety)
     const w = h.state.mystery ? await getWorld($) : null
     // A case runs in one long round with no deadline of its own: the engine answers each tap (#302).
     if (h.state.mystery && isMystery(w)) await tickCase($, h, w)
-    else await roundTick($, h, r.autoResolve)
+    else { await roundTick($, h, r.autoResolve); if (!isIsland(await getWorld($))) hearRoundEnd($, h) }
     await handTick(handIo($), h, now)
     await saveHost($)
     if (h.state.ended) { stopPoll(); $.ui.toast(`Loudroll: hosting stopped (${h.state.ended}).`) }
     $.ui.invalidate('ui.render')
   } catch { /* the next tick tries again */ } finally {
     ticking = false
+    if (woken) {
+      woken = false
+      if (host) host.state.nextPollAt = 0 // the tick that just ended set it for later
+      void hostTick($)
+    }
   }
+}
+
+/** Beside the poll: the last friend's move brings the next tick forward (Host.listen). Not awaited, so a tick is never held up. */
+function hearRoundEnd($: EngineInterface, h: Host): void {
+  if (h.canListen) void h.listen().then(over => {
+    if (!over || host !== h) return
+    if (ticking) woken = true
+    else void hostTick($)
+  })
 }
 
 const HOST_HERO_KEY = 'host-hero'
@@ -623,7 +760,7 @@ async function autoTick($: EngineInterface, h: Host, a: AutoState): Promise<void
   const s = h.state
   const quiet: HostSession = { typing: false, busy: false, limited: null }
   const input = (session: HostSession) => ({
-    now, round: s.round, buffered: s.buffered, tellingWords: s.tellingWords, players: h.players.filter(p => p.status === 'active'),
+    now, round: s.round, buffered: s.buffered, tellingWords: s.tellingWords, players: h.players.filter(p => p.status === 'active' && !p.spectator),
     ready: s.ready && s.round && s.ready.round === s.round.id ? s.ready.seats : [], closedByRelay: h.relayClosed,
     paused: s.paused, ended: !!s.ended, gmIdle: gmIdleFor(gm), gmStalled: gm.mode === 'agent' && !!gm.stalled, session,
   })
@@ -654,8 +791,44 @@ async function flushSoon($: EngineInterface): Promise<void> {
     const h = await getHost($)
     if (!h || h.state.ended) return
     await hostOp(() => h.flush())
+    await undrawHere($, h.takeUndrawn(), (p, seq) => h.queuePatch(p, seq, { entities: [] }))
+    { const line = h.takeLeftOut(); if (line) $.ui.toast(line) }
     await saveHost($)
   } catch { /* the poll retries */ }
+}
+
+/** Drawings the relay left out over its limit (#750) come off this screen too, and an older one of the same thing off the others', so host and friends see the same name card. */
+async function undrawHere($: EngineInterface, left: Undrawn[], send: (patch: TabletopPatch, seq: number) => void): Promise<void> {
+  if (!left.length) return
+  await worldOp($, async () => {
+    let w = await getWorld($)
+    if (!w) return
+    for (const { id, drawing } of left) {
+      const e = w.entities.find(x => x.id === id)
+      if ((e ? e.drawing : w.drawnAhead?.[id]) !== drawing) continue
+      const off = undraw(w, id)
+      w = off.world
+      if (off.patch) send(off.patch, w.seq)
+    }
+    await setWorld($, w)
+  })
+  $.ui.invalidate('ui.render')
+}
+
+/** /loudroll-table-undraw: the host takes a drawing off. No model turn, and it reaches friends while the table is paused too. */
+async function undrawCommand($: EngineInterface, who: string): Promise<string> {
+  const off = await worldOp($, async () => {
+    const o = takeOff(await getWorld($), who)
+    if (!('text' in o)) await setWorld($, o.world)
+    return o
+  })
+  if ('text' in off) return off.text
+  $.ui.invalidate('ui.render')
+  const h = await getHost($)
+  let sent = true
+  if (h && !h.state.ended) { sent = await hostOp(() => h.sendUndraw(off.patch, off.id, off.world.seq)); await saveHost($) }
+  else mirrorDo(m => { m.queuePatch(off.patch); m.flushSoon() })
+  return `The drawing of ${off.name} is off${sent ? '' : ' here, and goes from the friends\' screens as soon as the game server answers'}. Its name card stays, and Claude does not draw it again.`
 }
 
 // ---------- a hosted murder mystery (#302; the rules and the prompts are in ./hostmystery.ts) ----------
@@ -689,13 +862,15 @@ async function wakeTable($: EngineInterface, h: Host, prompt: string, inHook = f
  */
 async function stageBoard($: EngineInterface, h: Host, patch: TabletopPatch | null): Promise<void> {
   if (!patch) return
-  const world = await getWorld($)
-  if (!world) return
-  const placed = autoPlace(world, patch, { floor: true })
-  const r = applyPatch(world, placed.patch)
-  if (!r.ok) return
-  await setWorld($, r.world)
-  h.queuePatch(placed.patch, r.world.seq, world)
+  await worldOp($, async () => {
+    const world = await getWorld($)
+    if (!world) return
+    const placed = autoPlace(world, patch, { floor: true })
+    const r = applyPatch(world, placed.patch)
+    if (!r.ok) return
+    await setWorld($, r.world)
+    h.queuePatch(placed.patch, r.world.seq, world)
+  })
 }
 
 /** Most board patches one host tick stages (a burst of questions would only blur). */
@@ -776,6 +951,12 @@ async function tickCase($: EngineInterface, h: Host, w: TabletopWorld): Promise<
   await wakeTable($, h, prompt) // hostTick saves the state after this
 }
 
+/** A game whose Game Master rolls for what can fail: not Lamplight, a mystery, an island, or a pack that says it has no dice. */
+function playsDice(w: TabletopWorld | null): boolean {
+  if (!w || isBedtime(w) || isMystery(w) || isIsland(w)) return false
+  try { return !w.pack || JSON.parse(w.pack.json)?.rules?.dice?.style !== 'none' } catch { return true }
+}
+
 /**
  * Closes the open round and wakes the Game Master once with the escaped
  * actions: a message to the GM agent, or one prompt.submit in fallback mode.
@@ -785,7 +966,7 @@ export async function resolveAndWake($: EngineInterface, inHook = false): Promis
   const h = await getHost($)
   if (!h) return 'Not hosting. /loudroll-table-host starts.'
   const w = await getWorld($)
-  const { prompt, count, roundId } = await hostOp(() => h.resolveRound(w?.brief, w))
+  const { prompt, count, roundId } = await hostOp(() => h.resolveRound(w?.brief, w, playsDice(w)))
   await saveHost($)
   await setThrown($, () => [])
   const island = isIsland(w)
@@ -1002,7 +1183,7 @@ function markAnswered(h: Host, round: number): void {
 }
 
 /** The GM finished a turn: its answer goes to the players as narration. */
-async function postNarration($: EngineInterface, text: string, key: string): Promise<string> {
+async function postNarration($: EngineInterface, text: string, key: string, wait = true): Promise<string> {
   const h = await getHost($)
   if (!h || h.state.ended) return ''
   // Players read this word for word: a staging aside never goes out (#563), and a reply that was only an aside says nothing.
@@ -1010,7 +1191,8 @@ async function postNarration($: EngineInterface, text: string, key: string): Pro
   if (!story) return ''
   h.queueNarration(story, key)
   await saveHost($)
-  await flushSoon($)
+  if (wait) await flushSoon($)
+  else void flushSoon($)
   return story
 }
 
@@ -1020,10 +1202,13 @@ async function stopHosting($: EngineInterface): Promise<void> {
   host = null
   hostSnap = null
   table = null
-  await update($, hostRef, () => null)
+  unhosting = true
+  try { await update($, hostRef, () => null) } finally { unhosting = false }
   hostSnap = null // again: a redraw that was reading the engine meanwhile must not leave the old state cached
   await setGm($, { mode: 'main', agentId: null, model: null, waking: null, turnId: null, lastRound: 0 })
   try { await $.store.delete(HOST_STORE_KEY) } catch { /* ignore */ }
+  // Back to a solo game, where the player reads the chat: the draw tool loses the hosted table's story field (#750).
+  await offerDraw($).catch(() => undefined)
 }
 
 // ---------- the browser view: a solo mirror (loudroll#528, #529) ----------
@@ -1086,6 +1271,7 @@ async function mirrorEnsure($: EngineInterface, w: TabletopWorld | null, o: { cr
       if (w?.active) m.queueSync(w)
       mirror = m
       mirrorWasWatching = false
+      if (m.state.draws) await offerDraw($).catch(() => undefined)
       await mirrorSave($)
       mirrorTimer = $.clock.every(MIRROR_PUSH_MS, () => { void mirrorTick($) })
       return m
@@ -1120,7 +1306,10 @@ async function mirrorTick($: EngineInterface): Promise<void> {
   mirrorTicking = true
   try {
     mirrorNow += MIRROR_PUSH_MS
+    const drew = m.state.draws === true
     const r = await m.tick(mirrorNow)
+    if (r.undrawn) await undrawHere($, r.undrawn, p => m.queuePatch(p))
+    if ((m.state.draws === true) !== drew) { if (!drew) await offerDraw($).catch(() => undefined); $.ui.invalidate('ui.render') }
     if (r.intents.length) handleIntents($, r.intents)
     // A viewer connected to an out-of-date copy: send the whole present (at most every 10 s, whatever the relay says).
     if (r.resync && Date.now() - lastResyncAt > 10_000) {
@@ -1490,13 +1679,40 @@ async function getWorld($: EngineInterface): Promise<TabletopWorld | null> {
   if (worldCache) {
     // Stale-while-revalidate: never make the clock tick or a redraw wait on the engine once there is a world in hand.
     if (Date.now() - worldCache.at >= WORLD_TTL_MS && !worldRefresh) {
-      worldRefresh = read($, worldRef).then(w => { worldCache = { w: w ?? null, at: Date.now() } }, () => { /* keep the cached world */ }).finally(() => { worldRefresh = null })
+      const was = worldCache // a save made while this read was on its way is newer than what it brings
+      worldRefresh = read($, worldRef).then(w => { if (worldCache === was) worldCache = { w: w ?? null, at: Date.now() } }, () => { /* keep the cached world */ }).finally(() => { worldRefresh = null })
     }
     return worldCache.w
   }
   const w = (await read($, worldRef)) ?? null
+  if (worldCache) return worldCache.w
   worldCache = { w, at: Date.now() }
   return w
+}
+let worldChain: Promise<void> = Promise.resolve()
+/** A change to the board that has not come back after this long no longer holds up the ones behind it. */
+export const WORLD_STUCK_MS = 10_000
+/**
+ * Changes to the board, one at a time: read, change, save and put in the friends' line without another one in between. A drawing
+ * comes in while the Game Master plays on (#688), and each of them saves the whole world: without this the later save put back
+ * the board as it was before the other, on the host's screen only. Never call it, or wait for `hostOp`, from inside it.
+ * A save the store never answers would freeze the board for good, so the queue (not the caller) moves on after WORLD_STUCK_MS,
+ * counted from when this change's turn came.
+ */
+function worldOp<T>($: EngineInterface, fn: () => Promise<T>): Promise<T> {
+  let free = () => {}
+  let limit: { cancel: () => void } | null = null
+  const run = worldChain.then(() => {
+    limit = $.clock.after(WORLD_STUCK_MS, () => {
+      free()
+      void obsReport($, worldCache?.w ?? null, [{ kind: 'save-stuck', severity: 'error', detail: `a change to the board did not finish in ${WORLD_STUCK_MS / 1000} s; the next ones go on without it` }])
+    })
+    return fn()
+  })
+  worldChain = new Promise<void>(done => { free = done })
+  const over = () => { limit?.cancel(); free() }
+  run.then(over, over)
+  return run
 }
 const saveStoreOf = ($: EngineInterface): SaveStore => ({
   get: key => $.store.get(key),
@@ -1558,24 +1774,26 @@ async function beatCheck($: EngineInterface, narration: string): Promise<void> {
     const beat = await read($, beatRef)
     if (!beat.pending) return
     await update($, beatRef, s => ({ pending: false, patched: false, moved: false, acted: [] as string[], thrown: s.thrown ?? [] }))
-    const w = await getWorld($)
-    // Lamplight keeps its own count: an out-of-character message there must not move the story (META_NOTE).
-    if (!w?.active || isBedtime(w) || (await hostLive($))) return
-    if (beat.patched && beat.moved) return
-    // Movement into gameplay: a narrated move no patch showed gets a default walk, sneak, chase, fly or swim, if it really moves someone.
-    const tried = beat.moved ? null : fallbackMove(w, narration)
-    const move = tried ? applyPatch(w, tried) : null
-    const moved = !!move?.ok && movedAnyone(w, move.world)
-    // Nobody travelled, but the narration named a character moving (a creep, a hop, a pace): the board plays it where they stand.
-    const pose = !moved && !beat.moved ? fallbackPose(w, narration, beat.acted ?? []) : null
-    const posed = pose ? applyPatch(w, pose) : null
-    const played = posed?.ok && !movedAnyone(w, posed.world) ? posed.world : null
-    // Otherwise a turn that showed nothing at all gets the light bulb.
-    const bulb = !moved && !played && !beat.patched ? fallbackBeat(w) : null
-    const lit = bulb ? applyPatch(w, bulb) : null
-    const shown = moved ? move!.world : played ?? (lit?.ok ? lit.world : null)
-    if (shown) await setWorld($, shown)
-    if (!beat.patched || tried || pose) await obsReport($, w, [...(beat.patched ? [] : detectSilentTurn(!!shown, moved || played ? 'showed the narrated move' : undefined)), ...(tried || pose ? detectSilentMove(moved || !!played, moved ? 'walked them' : 'posed them') : [])])
+    await worldOp($, async () => {
+      const w = await getWorld($)
+      // Lamplight keeps its own count: an out-of-character message there must not move the story (META_NOTE).
+      if (!w?.active || isBedtime(w) || (await hostLive($))) return
+      if (beat.patched && beat.moved) return
+      // Movement into gameplay: a narrated move no patch showed gets a default walk, sneak, chase, fly or swim, if it really moves someone.
+      const tried = beat.moved ? null : fallbackMove(w, narration)
+      const move = tried ? applyPatch(w, tried) : null
+      const moved = !!move?.ok && movedAnyone(w, move.world)
+      // Nobody travelled, but the narration named a character moving (a creep, a hop, a pace): the board plays it where they stand.
+      const pose = !moved && !beat.moved ? fallbackPose(w, narration, beat.acted ?? []) : null
+      const posed = pose ? applyPatch(w, pose) : null
+      const played = posed?.ok && !movedAnyone(w, posed.world) ? posed.world : null
+      // Otherwise a turn that showed nothing at all gets the light bulb.
+      const bulb = !moved && !played && !beat.patched ? fallbackBeat(w) : null
+      const lit = bulb ? applyPatch(w, bulb) : null
+      const shown = moved ? move!.world : played ?? (lit?.ok ? lit.world : null)
+      if (shown) await setWorld($, shown)
+      if (!beat.patched || tried || pose) await obsReport($, w, [...(beat.patched ? [] : detectSilentTurn(!!shown, moved || played ? 'showed the narrated move' : undefined)), ...(tried || pose ? detectSilentMove(moved || !!played, moved ? 'walked them' : 'posed them') : [])])
+    })
   } catch (err) { obsHookError($, 'beatCheck', err) }
 }
 
@@ -1793,7 +2011,7 @@ async function registerTools($: EngineInterface) {
     },
   })
   // Where drawing is on, the Game Master may draw what it invents (#688); elsewhere the tool is not there at all.
-  if (drawsIn(w) && (await drawsOn($))) await registerSpec($, DRAW_TOOL_SPEC, false)
+  if (drawsIn(w) && (await drawsOn($))) await registerDraw($)
   await $.tool.register({
     name: 'loudroll_case',
     isDeferred: deferToolOutsideMode('case', profile),
@@ -2156,7 +2374,9 @@ async function noteStory($: EngineInterface, answer: string, kind: 'opening' | '
   const live = h && !h.state.ended ? h : null
   if (live && (live.state.told || live.state.round)) return
   const cast = withCampaign(w, c => c.cast.filter(m => m.kind === 'hero').map(m => m.name)) ?? []
-  const log = noteTelling(await $.store.get(STORY_KEY), w.title, answer, kind === 'opening', cast)
+  // Still setting up: nobody is on the board as the host's hero but the stand-in the game started with (./story).
+  const setup = !w.entities.some(e => e.kind === 'hero' && !(e.id === PLACEHOLDER_HERO.id && e.name === PLACEHOLDER_HERO.name))
+  const log = noteTelling(await $.store.get(STORY_KEY), w.title, answer, kind === 'opening', cast, setup)
   if (!log) return
   await $.store.set(STORY_KEY, log)
   if (!live) return
@@ -2171,7 +2391,7 @@ async function worldCommand($: EngineInterface, arg: string, world: TabletopWorl
   if (isMystery(world)) return { text: 'A mystery comes with its own case and cast, so there is no world to describe.' }
   const text = cleanBrief(arg)
   if (!text) return { text: world.brief ? `The Game Master is told: "${world.brief}"\n/loudroll-table-world <new text> changes it.` : 'No world description yet. /loudroll-table-world <a few sentences about the place, mood and people> tells the Game Master.' }
-  await setWorld($, { ...world, brief: text })
+  await worldOp($, async () => setWorld($, { ...((await getWorld($)) ?? world), brief: text }))
   return { text: (await getHost($)) ? 'Saved. The Game Master gets it with the next round.' : 'Saved. The Game Master gets it when you host, and with every round.' }
 }
 
@@ -2222,15 +2442,15 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
     }
     return { text: hostFailureText(e) }
   }
+  w = (await getWorld($)) ?? w // a drawing may have come in while the relay answered: friends get the board as it is now
   // The detectives are the phones: the solo inspector leaves the board before it is shown to them.
   if (mystery && w.entities.some(e => e.id === DETECTIVE_ID)) {
     const r = applyPatch(w, { remove: [DETECTIVE_ID] })
     if (r.ok) { w = r.world; await setWorld($, w) }
   }
-  const sync = syncPatch(w)
-  if (sync) h.queuePatch(sync, w.seq, { entities: [] }) // the relay's world starts empty, so nothing in the sync is an outcome
-  // A saved game's drawings go with it (#688), where the relay keeps them.
-  if (sync && h.state.draws) for (const d of drawingPatches(w)) h.queuePatch(d, w.seq, { entities: [] })
+  const open = forgetGone(w)
+  if (open !== w) { w = open; await setWorld($, w) }
+  h.queueBoard(w)
   h.state.worldSeq = w.seq
   // Friends read the opening before their first move, so it goes out with the board: the same one the host was told.
   const opening = mystery || isIsland(w) ? [] : await openingFor($, w)
@@ -3121,6 +3341,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
   if (word === 'host') return hostCommand($, rest.join(' '), world)
   if (word === 'handoff') return handoffCommand($, rest.join(' '))
   if (word === 'take') return takeCommand($, rest.join(' '))
+  if (word === 'undraw') return { text: await undrawCommand($, rest.join(' ')) }
   if (word === 'admit' || word === 'kick' || word === 'round' || word === 'drop' || word === 'invite' || word === 'unhost' || word === 'unpause' || word === 'retry' || word === 'auto' || word === 'hero') {
     const h = await getHost($)
     if (!h) return { text: 'Not hosting. /loudroll-table-host [relayUrl] starts.' }
@@ -3178,7 +3399,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
   if (word === 'goodnight') {
     if (!isBedtime(world) || !world.active) return { text: 'Goodnight is for Lamplight bedtime stories. Start one with /loudroll-start lamplight.' }
     if (world.bedtime.goodnight) return { text: 'The story is already asleep. Sweet dreams.' }
-    await setWorld($, goodnightWorld(world))
+    await worldOp($, async () => setWorld($, goodnightWorld((await getWorld($)) ?? world)))
     return {
       text: `Goodnight. "${world.title}" is winding down to sleep.`,
       context: [bedtimeContext('closing', world.bedtime.turns, world.bedtime.sleepAfter)],
@@ -3192,7 +3413,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     if (hosted) { if (!hosted.state.ended) await hosted.endSession(); await stopHosting($) } // friends get the end screen, not a table that just goes quiet
     // The game ended: the browser table goes with it, unless a browser is watching, which goes back to the library (#544).
     if (!mirror?.watching()) await mirrorClose($)
-    await setWorld($, { ...world, active: false })
+    await worldOp($, async () => setWorld($, { ...((await getWorld($)) ?? world), active: false }))
     // #510: land on the Loudroll home screen (recap, saved games, games to start, key commands).
     await update($, homeRef, () => true)
     await clearBuild($)
@@ -3210,7 +3431,11 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     if (!isBedtime(world) || !world.active) return { text: 'The turn counter is for Lamplight bedtime stories.' }
     const n = Number(rest[0])
     if (!Number.isInteger(n) || n < 0 || n > 200) return { text: `Usage: /loudroll-lamplight-turns N (0-200). It is at ${world.bedtime.turns} of ${world.bedtime.sleepAfter}.` }
-    await setWorld($, { ...world, bedtime: { ...world.bedtime, turns: n, goodnight: n >= world.bedtime.sleepAfter ? world.bedtime.goodnight : false } })
+    await worldOp($, async () => {
+      const now = await getWorld($)
+      const w = isBedtime(now) ? now : world
+      await setWorld($, { ...w, bedtime: { ...w.bedtime, turns: n, goodnight: n >= w.bedtime.sleepAfter ? w.bedtime.goodnight : false } })
+    })
     return { text: `Sleep timer set to turn ${n} of ${world.bedtime.sleepAfter}.` }
   }
 
@@ -3472,7 +3697,13 @@ async function settleDamage($: EngineInterface, blows: readonly Blow[], alone: b
 const drawIo = ($: EngineInterface, agentId: unknown): DrawIO => ({
   on: () => drawsOn($),
   model: () => callerModel($, agentId),
+  take: async () => drawCalls.take(await $.clock.now()),
+  alone: fn => worldOp($, fn),
   world: () => getWorld($),
+  own: async w => {
+    const s = await hostSnapshot($)
+    return ownCharacters(w, { ...(s && !s.ended ? { seats: s.seats } : {}), mine: await savedLook($) })
+  },
   keep: async (next, patch, before) => {
     await setWorld($, next)
     if (!Object.keys(patch.drawings).length) return // only the count of refusals changed
@@ -3488,7 +3719,10 @@ const drawIo = ($: EngineInterface, agentId: unknown): DrawIO => ({
 })
 
 /** `cite`: the rolls a hosted table's update stands on, when the caller knows better than the dice's own record. */
-async function servePatch($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[]): Promise<{ deny: string } | { result: string }> {
+function servePatch($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[]): Promise<{ deny: string } | { result: string }> {
+  return worldOp($, () => patchBoard($, input, agentId, cite))
+}
+async function patchBoard($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[]): Promise<{ deny: string } | { result: string }> {
   const world = await getWorld($)
   let clueText = ''
   if (!world || !world.active) {
@@ -3502,8 +3736,14 @@ async function servePatch($: EngineInterface, input: Record<string, unknown>, ag
     if (!r.ok) return { deny: `Patch rejected, nothing changed:\n- ${r.errors.join('\n- ')}` }
     input = r.raw
   }
-  // Switched off, a drawing is not kept either (#688), the same as on the servers.
-  const parsed = parsePatch((await drawsOn($)) ? input : stripRawDrawings(input))
+  // A drawing comes in through loudroll_draw alone (#750); switched off, not even "none" is kept (#688), as on the servers.
+  const draws = await drawsOn($)
+  const kept = (draws ? stripInlineDrawings(input) : stripRawDrawings(input)) as Record<string, unknown>
+  const leftOut = JSON.stringify(kept) !== JSON.stringify(input)
+  const hosting = await getHost($)
+  const onlyInLine = !draws ? '' : hosting && !hosting.state.ended ? '(The drawing in the patch was left out: the game makes the pictures.)' : '(The drawing in the patch was left out: loudroll_draw draws.)'
+  if (leftOut && !Object.keys(kept).length) return { result: `Nothing changed. ${onlyInLine}`.trim() }
+  const parsed = parsePatch(kept)
   if (!parsed.ok) {
     void obsReport($, world, [{ kind: 'patch-rejected', severity: 'warn', detail: `patch rejected: ${parsed.errors.join('; ').slice(0, 300)}` }])
     return { deny: `Patch rejected, nothing changed:\n- ${parsed.errors.join('\n- ')}\nCurrent world (fix it from this, one resend):\n${summarize(world)}` }
@@ -3512,7 +3752,6 @@ async function servePatch($: EngineInterface, input: Record<string, unknown>, ag
   // A murder-mystery clue is checked against the sealed case after the rest of the patch (so a scene change and a find can share one patch).
   const clues = parsed.patch.clue
   if (clues && !isMystery(world)) return { deny: 'Patch rejected, nothing changed:\n- clue is only for murder-mystery campaigns' }
-  const hosting = await getHost($)
   // On a hosted case the table's engine hands out every clue, each to its own phone (#302).
   if (clues && hosting) return { deny: 'Patch rejected, nothing changed:\n- on a hosted table the game itself gives each detective their clues; do not send clue' }
   const artFix = tuckawayArtFix(world, parsed.patch)
@@ -3587,9 +3826,18 @@ async function servePatch($: EngineInterface, input: Record<string, unknown>, ag
   // #312: the chat prints this answer to the player, so it is one short line unless the board said something the Game Master needs.
   const brief = summarizeChange(world, next, { brief: true })
   // A creature we cannot draw shows as its name (#688): the Game Master is told once, and the story goes on.
-  let card: string | undefined
-  try { card = cardNote(world, next, { words: worldCastLooks(next), draw: drawsIn(next) && (await drawsOn($)) && !keepsCards(await callerModel($, agentId)) }) } catch { /* the board is already saved */ }
-  return { result: `Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${heldBack ? `\n${heldBack}` : ''}${card ? `\n${card}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
+  let card: string | undefined, order: string | undefined
+  try {
+    // Not while the table is paused: a drawing would be dropped, and the story is being led away.
+    const draw = drawsIn(next) && (await drawsOn($)) && !keepsCards(await callerModel($, agentId)) && !(hosting && !hosting.state.ended && hosting.state.paused)
+    const words = worldCastLooks(next)
+    // At a hosted table the Game Master has no draw tool (registerDraw) and nothing to do about a card.
+    const drawnForIt = draw && !!hosting && !hosting.state.ended
+    if (draw) owedArt.note(toDraw(world, next, words))
+    if (!drawnForIt) { card = cardNote(world, next, { words, draw }); if (draw) order = drawNote(world, next, { words }) }
+  } catch { /* the board is already saved */ }
+  // The order to draw is the first line: under the dice and the board's news a quick Game Master read past it.
+  return { result: `${order ? `${order}\n` : ''}Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${heldBack ? `\n${heldBack}` : ''}${card ? `\n${card}` : ''}${leftOut && onlyInLine ? `\n${onlyInLine}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
 }
 
 /** loudroll_case: seal / review / notes / accuse. Only "review" (for the GM) ever returns the sealed truth before the case closes. */
@@ -3692,7 +3940,8 @@ async function throwDice($: EngineInterface, input: Record<string, unknown>): Pr
     verdicts.push(`${who} HITS (needed ${dc}, total ${roll.total}) for ${dmg.total} damage${damage.to ? ` to ${damage.to}` : ''}.`)
     if (damage.to) blows.push({ to: damage.to, dmg: dmg.total })
   }
-  await setWorld($, { ...world, roll: rolls[rolls.length - 1]!, rolls })
+  // The board as it is now: the relay's dice took a while.
+  await worldOp($, async () => { const now = await getWorld($); if (now) await setWorld($, { ...now, roll: rolls[rolls.length - 1]!, rolls }) })
   // A new throw of somebody's replaces what their last one said; the others' stay until the round or the turn is over.
   const again = new Set(thrown.map(t => (t.who ?? '').toLowerCase()))
   await setThrown($, list => [...list.filter(t => !again.has((t.who ?? '').toLowerCase())), ...thrown].slice(-20))
@@ -3804,53 +4053,82 @@ export const register: Register = on => {
     // Before anything here awaits or plays: the wait at the end of a headless turn covers what is in flight by then.
     if (!e.agentId && !knowsSession()) setInteractive(interactiveEntrypoint(await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined)))
     const hold = !e.agentId && soundHold()
+    // A turn that drew (#750): its stories may be with the friends already, and only what they have not read is its answer.
+    const drew = drawTurns.get(turnKey(e))
+    drawTurns.delete(turnKey(e))
+    drawCalls.turnOver()
+    const answered = e.reason === 'answer'
+    if (drew && answered) for (const story of drew.waiting.splice(0)) await tellAtDraw($, e, drew, story).catch(() => undefined)
+    const last = drew?.told.at(-1)
+    let answer = answered ? String(e.answer ?? '') : ''
+    /** The round's story is out (or, in a solo game, on the screen): what it brought in may be drawn now. */
+    let storyOut = false
+    if (drew) answer = last && looksLikeHostReport(answer) ? '' : untold(answer, drew.told.map(t => t.text), !!last && last.round === ((await read($, gmRef).catch(() => null))?.lastRound ?? 0))
     try {
       const gm = await read($, gmRef)
       const h = gm ? await getHost($) : null
       const gmEnded = gm?.mode === 'agent' && !!e.agentId && e.agentId === gm.agentId
       if (gmEnded) reportRefusals = 0
       // The agent's answer is its handback (#427). One written for the host (coordinates, plans, NPC secrets) is not narration.
-      const leaksReport = gmEnded && e.reason === 'answer' && looksLikeHostReport(e.answer)
+      const leaksReport = gmEnded && answered && looksLikeHostReport(answer)
       // The agent's warm-up turn at /loudroll-table-host (#279) ends once: its "Ready." is not narration, and before any round a
       // failed warm-up is not a stalled round. A round sent while it ran is either folded into this turn (then this answer
       // is its narration, and a failure is that round's) or still queued for the next one.
-      const warmup = gm && gmEnded && gm.warming && (gm.lastRound === 0 || (e.reason === 'answer' && isWarmupReply(e.answer)))
+      const warmup = gm && gmEnded && gm.warming && (gm.lastRound === 0 || (answered && isWarmupReply(answer)))
       if (gm && gmEnded && gm.warming) await patchGm($, () => ({ warming: false, opening: false }))
+      // The story went out at a draw call and nothing came after it: the round has its answer. A round that was folded into this
+      // turn and got no telling stays open: it falls through to the lines below, which say the agent stopped.
+      const told = last && !answer && gm && h && !h.state.ended && (last.round === 0 || last.round === gm.lastRound) ? last : null
+      const before = drew?.told.filter(t => gm && t.round === gm.lastRound) ?? []
+      // This turn told an earlier round, and the current one was sent while it was still drawing: that one is in the agent's line
+      // and becomes its next turn. No stall, or the host is told to retry it and friends read it twice. If no turn comes, it is one.
+      const queued = last && gm && gmEnded && !answer && last.round < gm.lastRound && gm.retry?.roundId === gm.lastRound ? gm.lastRound : null
+      if (queued !== null) $.clock.after(LATE_TURN_MS, () => { void stallIfSilent($, queued, turnKey(e)) })
       if (await handTurn(handIo($), h, gm, e)) {
         // Hand-over notes, a new agent's "Ready.", or a replaced one's last words (#254): private, never narration.
+      } else if (told && gm && h) {
+        storyOut = true
+        if (gm.mode === 'main' && gm.turnId === e.turnId) await setGm($, { ...gm, turnId: null })
+        if (told.round > 0 && (gmEnded || gm.mode === 'main')) await handAnswered(handIo($), h, { round: told.round, prompt: told.prompt, told: before.map(t => t.text).join('\n\n') })
       } else if (warmup) {
         // The warm-up's own reply (or its failure): nothing for the players, nothing to retry. Unless it was asked for the opening.
-        if (gm.opening && h && !h.state.ended && !h.state.told && !leaksReport && e.reason === 'answer' && !isWarmupReply(e.answer)) {
-          if (await postNarration($, e.answer, 'opening')) { h.state.told = true; await saveHost($) }
+        if (gm.opening && h && !h.state.ended && (!h.state.told || last) && !leaksReport && answered && !isWarmupReply(answer)) {
+          if (await postNarration($, answer, `opening${drew?.told.length || ''}`)) { h.state.told = true; await saveHost($) }
         }
-      } else if (gm && h && !h.state.ended && gmEnded && (leaksReport || !(e.reason === 'answer' && e.answer.trim()))) {
+      } else if (queued !== null) {
+        // Its own turn answers it.
+      } else if (gm && h && !h.state.ended && gmEnded && (leaksReport || !(answered && answer.trim()))) {
         // The sandboxed agent gave up (a tool failed, it hit its turn cap, it was aborted), or answered with a note for the host.
         // Its text is not narration, and the main session does not take over (#252): tell the host, keep the round pending for /loudroll-table-retry.
         if (gm.retry) await patchGm($, () => ({ stalled: true }))
         $.ui.toast(`Loudroll: the Game Master agent stopped without narrating (${leaksReport ? 'its answer was a note for the host' : String(e.reason ?? 'no answer').slice(0, 40)}). The table waits; /loudroll-table-retry wakes it again. This session is not taking over.`)
         $.ui.invalidate('ui.render')
-      } else if (gm && h && !h.state.ended && e.reason === 'answer' && e.answer.trim()) {
+      } else if (gm && h && !h.state.ended && answered && answer.trim()) {
         if (gm.mode === 'agent' && e.agentId && e.agentId === gm.agentId) {
           await patchGm($, () => ({ retry: null, stalled: false }))
           markAnswered(h, gm.lastRound)
-          const told = await postNarration($, e.answer, `${gm.lastRound}:${e.turnId}`)
-          await handAnswered(handIo($), h, { round: gm.lastRound, prompt: gm.retry?.prompt ?? null, told })
+          const sent = await postNarration($, answer, `${gm.lastRound}:${e.turnId}`)
+          storyOut = true
+          await handAnswered(handIo($), h, { round: gm.lastRound, prompt: gm.retry?.prompt ?? before.at(-1)?.prompt ?? null, told: [...before.map(t => t.text), sent].join('\n\n') })
         } else if (gm.mode === 'main' && !e.agentId && gm.turnId && e.turnId === gm.turnId) {
           await setGm($, { ...gm, turnId: null })
           markAnswered(h, gm.lastRound)
-          await postNarration($, e.answer, `${gm.lastRound}:${e.turnId}`)
+          await postNarration($, answer, `${gm.lastRound}:${e.turnId}`)
+          storyOut = true
         } else if (gm.mode === 'main' && !e.agentId && isIsland(await getWorld($))) {
           // On a hosted island the host plays in this chat too: the browser seats see that narration as well.
-          await postNarration($, e.answer, `h:${e.turnId}`)
+          await postNarration($, answer, `h:${e.turnId}`)
         }
-      }
+      } else if (!h && !e.agentId && answered) storyOut = true
     } catch { /* narration lost for this turn; the world patches still went out */ }
+    // From a timer, so that neither this turn nor the round waits for a drawing.
+    if (storyOut) { const story = [...(drew?.told.map(t => t.text) ?? []), answer].join('\n'); $.clock.after(0, () => { void drawOwed($, e.agentId, story).catch(() => undefined) }) }
     if (!e.agentId) {
       const kind = storyTurn
       storyTurn = null
-      if (kind && e.reason === 'answer') { try { await noteStory($, String(e.answer ?? ''), kind) } catch { /* friends get the Game Master's opening instead */ } }
+      if (kind && answered) { try { await noteStory($, answer, kind) } catch { /* friends get the Game Master's opening instead */ } }
     }
-    if (!e.agentId && e.reason === 'answer') mirrorDo(m => m.queueNarration(stripMetaNotes(String(e.answer ?? '')))) // solo: the browser view's captions
+    if (!e.agentId && answered) mirrorDo(m => m.queueNarration(stripMetaNotes(answer))) // solo: the browser view's captions
     if (!e.agentId) mirrorDo(m => m.turnEnd()) // what the turn did goes to the browser now, as one push
     if (!e.agentId && e.reason === 'answer') { await beatCheck($, String(e.answer ?? '')); await recapIfDue($) }
     if (!e.agentId) {
@@ -3932,8 +4210,39 @@ export const register: Register = on => {
   const telling = (e: object) => { if (!(e as { agentId?: string }).agentId) storyTurn ??= 'more' }
   on('tool.call', { tool: TOOL_WORLD }, async ($, e) => guarded($, 'tool.call loudroll_world', () => { telling(e); return serveWorld($, stripReserved(e as Record<string, unknown>), (e as { agentId?: unknown }).agentId) }))
 
+  // The story of a draw call (#750) is read as it streams, and at a hosted table sent the moment it is whole. When a roll or a
+  // board change was called before it in the same answer, it waits for the next answer, which starts when those are done; a
+  // turn stopped before that sends none of it. Plain text is not looked at. Passes every piece through untouched.
+  on('turn.step', async function* ($, e, next) {
+    const key = turnKey(e)
+    if (e.agentId) agentAt.set(e.agentId, key)
+    const tell = async (story: string) => {
+      const t = drawTurns.get(key)
+      if (t) await tellAtDraw($, e, t, story).catch(() => { t.waiting.push(story) }) // once more, with the next answer or at the end
+    }
+    for (const story of drawTurns.get(key)?.waiting.splice(0) ?? []) await tell(story)
+    // The arguments of the draw calls in this answer, by block, until each has given up its story.
+    const args = new Map<number, string>()
+    let moves = false
+    for await (const chunk of next(e)) {
+      yield chunk
+      if (chunk.kind === 'tool' && MOVES_TABLE.includes(chunk.name)) moves = true
+      else if (chunk.kind === 'tool' && chunk.name === DRAW_TOOL) {
+        if (!drawTurns.has(key)) drawTurns.set(key, { told: [], waiting: [] })
+        args.set(chunk.index, '')
+      } else if (chunk.kind === 'input' && args.has(chunk.index)) {
+        const json = args.get(chunk.index)! + chunk.json
+        const story = storyInInput(json)
+        if (story === null) { args.set(chunk.index, json); continue }
+        args.delete(chunk.index)
+        if (moves) drawTurns.get(key)?.waiting.push(story)
+        else await tell(story)
+      }
+    }
+  })
+
   // A RegExp matcher, like loudroll_case. A drawing is not the story moving: no turn, beat or clock counts it.
-  on('tool.call', { tool: new RegExp(`^${DRAW_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_draw', () => serveDraw(drawIo($, (e as { agentId?: unknown }).agentId), stripReserved(e as unknown as Record<string, unknown>))))
+  on('tool.call', { tool: new RegExp(`^${DRAW_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_draw', () => { owedArt.tried((e as { things?: unknown }).things); return serveDraw(drawIo($, (e as { agentId?: unknown }).agentId), stripReserved(e as unknown as Record<string, unknown>)) }))
 
   on('tool.call', { tool: TOOL_ROLL }, async ($, e) => guarded($, 'tool.call loudroll_roll', () => { telling(e); return serveRoll($, stripReserved(e as Record<string, unknown>)) }))
 
@@ -4197,7 +4506,8 @@ export const register: Register = on => {
       const looks = !stored ? {} : { ...worldCastLooks(w), ...(w.entities.some(x => x.kind === 'hero') ? paneLooks(w, { ...(hs ? { seats: hs.seats } : {}), mine: await savedLook($) }) : {}) }
       // How far the clock is into the next tick: the frame slides bodies between their last two tiles (#382).
       const sub = stalled ? 1 : Math.min(1, Math.max(0, (gateClock.now() - lastStep) / TICK_MS))
-      const f = frameOf(sim, (await drawsOn($)) ? { ...w, drawAnything: true } : w, looks, sub, [], stored ? paneWaiting(w, hs?.seats) : [])
+      // Switched off, what was drawn while it was on is not shown either (#750).
+      const f = frameOf(sim, (await drawsOn($)) ? { ...w, drawAnything: true } : w.drawings ? stripWorldDrawings(w) : w, looks, sub, [], stored ? paneWaiting(w, hs?.seats) : [])
       if (light) {
         return (
           <Box flexDirection="column">

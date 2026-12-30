@@ -10,7 +10,7 @@
 // from ./vendor.js plus a tiny store handle register.tsx passes in; no network, no files.
 
 import {
-  CHAR_SPRITES, LOOK_ACCS, LOOK_LIMITS, LOOK_PETS, LOOK_SCHEMA, accLabel, addParts, asSeatLook, isBuiltLook, isIsland, checkLookDraft, drawnSummary, gapLines, heroLooks, lookFixPrompt, lookPrompt, parseLook, serializeLook, validateLook, waitingSeats, wornKind,
+  CHAR_SPRITES, LOOK_ACCS, LOOK_LIMITS, LOOK_PETS, LOOK_SCHEMA, accLabel, addParts, asSeatLook, isBuiltLook, isIsland, checkLookDraft, drawnSummary, gapLines, heroLooks, isOwnCharacter, lookFixPrompt, lookPrompt, parseLook, serializeLook, validateLook, waitingSeats, wornKind,
 } from './vendor.js'
 import type { CharacterLook, Looks, SeatLook, TabletopWorld } from './vendor.js'
 import type { Seat } from './host/client'
@@ -106,6 +106,12 @@ export function paneLooks(world: TabletopWorld, o: { seats?: readonly Seat[]; mi
   if (Object.keys(named).length) return named
   const heroes = world.entities.filter(e => e.kind === 'hero')
   return heroes.length === 1 ? { [heroes[0]!.id]: o.mine } : {}
+}
+
+/** Whether an id is a player's own character: a friend's hero, the host's, or a solo player's saved one. The Game Master does not draw those. */
+export const ownCharacters = (world: TabletopWorld, o: { seats?: readonly Seat[]; mine?: CharacterLook | null }): ((id: string) => boolean) => {
+  const seats = seatLooks(o.seats ?? []), looks = paneLooks(world, o)
+  return id => isOwnCharacter(world, id, seats, looks)
 }
 
 async function save(store: CharacterStore, look: CharacterLook): Promise<boolean> {

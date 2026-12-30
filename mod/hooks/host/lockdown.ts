@@ -47,7 +47,7 @@ export const REPORT_REFUSED =
 
 /** Shown to the main session when it reaches for the game tools while the sandboxed GM agent owns them (#252). */
 export const GM_ONLY_REASON =
-  'Loudroll: the Game Master agent runs this table, not this session. Do not play the Game Master or roll for it. If the agent failed, tell the host to run /loudroll-table-retry. To change or add to the world, tell the host to run /loudroll-table-world <description>; the Game Master gets it with the next round.'
+  'Loudroll: the Game Master agent runs this table, not this session. Do not play the Game Master or roll for it. If the agent failed, tell the host to run /loudroll-table-retry. To change or add to the world, tell the host to run /loudroll-table-world <description>; the Game Master gets it with the next round. To take a drawing off the board, tell the host to run /loudroll-table-undraw <name> (it works while the table is paused).'
 
 /**
  * Null to let the call through, else the refusal. `live` false means no

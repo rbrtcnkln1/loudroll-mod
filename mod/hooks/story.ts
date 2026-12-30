@@ -181,8 +181,12 @@ const unmark = (line: string) => line
   .replace(/\*\*|__|`/g, '')
   .replace(/(^|[\s("'“‘])\*([^*\n]+)\*/g, '$1$2')
 
-/** The story in one reply to the host, fit to show a friend; '' when nothing in it is story. `cast`: the game's own heroes. */
-export function tellingOf(answer: string, cast: readonly string[] = []): string {
+/**
+ * The story in one reply to the host, fit to show a friend; '' when nothing in it is story. `cast`: the game's own heroes.
+ * `setup`: the host has no hero yet, so whatever the reply asks, it asks the host (about their hero, the options, the
+ * setup), however it words it. A question somebody says aloud in the story, in quotation marks, stays.
+ */
+export function tellingOf(answer: string, cast: readonly string[] = [], setup = false): string {
   const raw = stripRoundHeader(stripMechanics(stripStaging(stripMetaNotes(String(answer ?? '')))).trim())
   if (/^\W*ready\b/i.test(raw) && raw.length <= 40) return ''
   const lines = raw.split(/\n+/)
@@ -192,7 +196,7 @@ export function tellingOf(answer: string, cast: readonly string[] = []): string 
     const sheet = SHEET.test(line)
     for (const sentence of unmark(line).split(/(?<=[.!?]["'”’)]?)\s+/)) {
       const text = sentence.trim()
-      if (text) units.push({ line: n, text, shown: !sheet && !HOST_ONLY.test(text) })
+      if (text) units.push({ line: n, text, shown: !sheet && !HOST_ONLY.test(text) && !(setup && /\?\)?$/.test(text)) })
     }
   })
   const offer = offerIn(units, lines.map(unmark), namesOf(cast))
@@ -205,8 +209,8 @@ export function tellingOf(answer: string, cast: readonly string[] = []): string 
 }
 
 /** The log after one more reply. `opening` starts it again (a new game, or a recap of an old one). */
-export function noteTelling(prior: unknown, title: string, answer: string, opening: boolean, cast: readonly string[] = []): StoryLog | null {
-  const text = tellingOf(answer, cast)
+export function noteTelling(prior: unknown, title: string, answer: string, opening: boolean, cast: readonly string[] = [], setup = false): StoryLog | null {
+  const text = tellingOf(answer, cast, setup)
   if (!text) return null
   const log = prior as StoryLog | null
   const lines = !opening && log && log.title === title && Array.isArray(log.lines) ? [...log.lines] : []

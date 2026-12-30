@@ -6,19 +6,26 @@
 
 import { buildRoundPrompt, cleanName, cleanTraits, MAX_ACTION_CHARS } from './escape'
 import type { RoundAction } from './escape'
-import { normalizeRelayUrl, RelayClient, RelayError } from './client'
+import { normalizeRelayUrl, OFFLINE, RelayClient, RelayError } from './client'
 import type { SpectatorLink } from './client'
 import type { Fetch, HostEvent, ReadyInfo, RelayRound, RollRecord, Seat } from './client'
 import type { Hand } from './handover'
 import type { TabletopPatch, TabletopRoll, TabletopWorld } from '../../types'
 import type { MysteryTableState } from '../hostmystery'
-import { wordsIn, type AutoState } from './autoflow'
-import { claimsOutcome, splitClaims, wirePatch } from '../vendor.js'
+import { MAX_CUTS, withoutRefused } from './refused'
+import { waitingOn, wordsIn, type AutoState } from './autoflow'
+import { MAX_DEFINE, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
 
 export const POLL_MS = 2000
 /** Between rounds with nobody waiting to be admitted there is nothing to hurry for; every poll is a billed relay request (S4). */
 export const IDLE_POLL_MS = 5000
 export const MAX_BACKOFF_MS = 30_000
+/** How long the relay may keep back one answer to "is this round over?" (`listen`). */
+export const LISTEN_S = 8
+/** A relay that cannot hold an answer, or would not: this long until it is asked again. The poll finds the end of the round meanwhile. */
+const DEAF_MS = 300_000
+/** The relay holds nothing for a round open this long (relay/src/campaign.ts HOLD_ROUND_MS): that one is polled, the next listened for. */
+const HELD_ROUND_S = 180
 export const HEARTBEAT_MS = 20_000
 export const DEFAULT_ROUND_SECONDS = 60
 export const MAX_NARRATION_CHARS = 2000
@@ -31,7 +38,7 @@ export const MAX_GAME_CHARS = 4000
 const MAX_CITED = 10
 
 /** `known`: whose hp a patch claims to change, kept to tell an outcome from a newcomer's starting hp if the relay turns its rolls down. */
-export type Outgoing = { key: string; events: HostEvent[]; worldSeq?: number; known?: string[]; /** Already cut down once: turned down again, it is dropped. */ cut?: true }
+export type Outgoing = { key: string; events: HostEvent[]; worldSeq?: number; known?: string[]; /** Already cut down once: turned down again, it is dropped. */ cut?: true; /** How often a part the relay would not have was left out of it (./refused). */ cuts?: number }
 
 export type HostState = {
   /** The friends have been sent a story: what the host was told, or the Game Master's opening (../story). */
@@ -80,10 +87,14 @@ export type HostState = {
   /** Roll ids logged on the relay and not yet cited by a patch. */
   unusedRolls: string[]
   rollCount: number
+  /** `rollCount` when the last round went to the Game Master: no higher at the next one means that round had no dice. */
+  rollsBefore?: number
   /** What the relay took off an update because it would not have its rolls (#755): told to the Game Master with its next answer. */
   heldBack?: string[]
   /** The relay says the table is paused, and when the last safety (X-card) pause was seen by this host. */
   paused: boolean
+  /** That pause is the relay's own, for a computer that was asleep: nobody asked for it, so a drawing waits for its end like any change. */
+  offline?: true
   safetySeen: number
   /** Count of game events queued (island views, mystery messages; they key the relay's idempotency on `<campaign>:g:<n>`). */
   gameCount?: number
@@ -135,7 +146,7 @@ export class Host {
     }
     const host = new Host(fetch, state)
     // One Game Master client writes at a time. A relay without the lease route (older self-host) just has no lease.
-    try { const lease = await host.client.claimLease(state.holder); if (lease.hostHero) state.canPlay = true; if (lease.draws) state.draws = true } catch { /* optional */ }
+    try { heard(state, await host.client.claimLease(state.holder)) } catch { /* optional */ }
     return host
   }
 
@@ -153,7 +164,7 @@ export class Host {
     }
     const host = new Host(fetch, state)
     try { const inv = await host.client.rotateInvite(); state.inviteUrl = inv.inviteUrl; state.inviteExpires = inv.inviteExpires } catch { /* /loudroll-table-invite rotates it later */ }
-    try { const lease = await host.client.claimLease(state.holder, true); if (lease.hostHero) state.canPlay = true; if (lease.draws) state.draws = true } catch { /* optional */ }
+    try { heard(state, await host.client.claimLease(state.holder, true)) } catch { /* optional */ }
     try { state.seats = (await host.client.seats()).seats } catch { /* the first poll reads them */ }
     const narration = (got.snapshot.recent ?? []).filter(r => r.type === 'narration' && typeof r.body?.text === 'string').map(r => String(r.body.text))
     return { host, world: { ...got.snapshot.world, patches: [], active: true, title: got.title }, narration }
@@ -222,6 +233,45 @@ export class Host {
   /** The relay closed the open round itself (everyone was ready on an auto-resolve round): it still needs resolving here. */
   get relayClosed(): boolean { return this.closedByRelay }
 
+  private listening = false
+  private deafUntil = 0
+  private deafRound = 0
+  private heardAt = -POLL_MS
+  /**
+   * Worth listening: one friend is left to move, so the next move ends the round. Not before that: every question counts on the relay's
+   * daily waiting line, which the Claude-app tables live on (relay/src/budget.ts).
+   */
+  get canListen(): boolean {
+    const s = this.state
+    if (this.listening || s.ended || s.paused || s.errors || !s.round?.open || this.closedByRelay) return false
+    const ready = s.ready?.round === s.round.id ? s.ready.seats : []
+    // As the relay counts them: a watcher is nobody to wait for, and the host's own seat alone is not a table to hold a request for.
+    const players = this.players.filter(p => p.status === 'active' && !p.spectator)
+    return players.some(p => !p.hostPlay) && waitingOn({ players, buffered: s.buffered, ready }).length === 1
+  }
+  /**
+   * Hears the last friend's move the moment it is made, instead of at the next poll (up to 2 s later, #508): the relay holds this one
+   * request until the round is over. True: poll now. Never throws, never runs twice at once, and never asks within POLL_MS of its
+   * last answer: whatever the relay says, it costs no more than the poll does.
+   */
+  async listen(now: () => number = Date.now): Promise<boolean> {
+    const id = this.state.round?.id, from = now()
+    if (!this.canListen || from < this.deafUntil || from - this.heardAt < POLL_MS || id === this.deafRound) return false
+    this.listening = true
+    try {
+      const w = await this.client.wait(LISTEN_S)
+      const over = !!w.round && w.round.id === id && (!w.round.open || (w.all && w.players > 0))
+      // Answered at once and not over: it did not hold. Paused is no fault of the relay's; a long round, or one whose time is up, is this round's own.
+      if (!over && !w.paused && now() - from < 1000 && w.round?.id === id) {
+        if (w.round.timeUp || (w.round.openS ?? 0) >= HELD_ROUND_S) this.deafRound = w.round.id
+        else this.deafUntil = now() + DEAF_MS
+      }
+      if (!over || this.state.round?.id !== id || !this.state.round.open) return false
+      this.state.nextPollAt = 0
+      return true
+    } catch { this.deafUntil = now() + DEAF_MS; return false } finally { this.listening = false; this.heardAt = now() }
+  }
+
   /** Reads actions past lastActionId; keeps those of the open round. Also notes who is ready and any safety pause. */
   private async drainActions(out?: PollResult): Promise<number> {
     const s = this.state
@@ -232,6 +282,8 @@ export class Host {
       if (page === 0) {
         s.ready = reply.ready ?? s.ready
         s.paused = reply.paused === true
+        if (s.paused && reply.pauseReason === OFFLINE) s.offline = true
+        else delete s.offline
         this.takeDeadline(reply.round)
         this.closedByRelay = !!(s.round?.open && reply.round && reply.round.id === s.round.id && !reply.round.open)
         if (reply.safety && reply.safety.at > s.safetySeen && out) { s.safetySeen = reply.safety.at; out.safety = reply.safety.note }
@@ -342,11 +394,20 @@ export class Host {
   /**
    * Closes the round on the relay, reads any last actions, and returns the
    * one escaped prompt that wakes the GM. The buffer is cleared.
+   * `dice`: this game is played with dice, so a round after one without any asks for a roll.
    */
-  async resolveRound(brief?: string, world?: Pick<TabletopWorld, 'entities'> | null): Promise<{ prompt: string; count: number; roundId: number }> {
+  async resolveRound(brief?: string, world?: Pick<TabletopWorld, 'entities'> | null, dice = false): Promise<{ prompt: string; count: number; roundId: number }> {
     const { round, actions } = await this.closeRound()
+    const s = this.state
+    const noDice = !dice || s.rollCount > (s.rollsBefore ?? 0) ? undefined : s.rollCount ? 'round' as const : 'game' as const
+    s.rollsBefore = s.rollCount
+    // Somebody had no hero at the last poll: ask again, so the line about it is never stale (#744). Older relays send no `heroId`.
+    let free: { spare: string[]; room: boolean } | undefined
+    if (this.players.some(p => p.status === 'active' && p.heroId === null)) {
+      try { const seen = await this.client.seats(); this.state.seats = seen.seats; free = seen.heroless } catch { /* the last poll's */ }
+    }
     const heroName = (p: Seat) => world?.entities.find(e => e.id === p.heroId)?.name ?? p.name
-    return { prompt: buildRoundPrompt(round.id, actions, { title: this.state.title, brief, table: this.players.filter(p => p.status === 'active').map(p => ({ seat: p.seat, name: p.name, traits: cleanTraits(p.look, p.style), ...(p.hostPlay ? { host: heroName(p) } : {}) })) }), count: actions.length, roundId: round.id }
+    return { prompt: buildRoundPrompt(round.id, actions, { title: this.state.title, brief, table: this.players.filter(p => p.status === 'active').map(p => ({ seat: p.seat, name: p.name, hero: p.hero, traits: cleanTraits(p.look, p.style), ...(p.hostPlay ? { host: heroName(p) } : {}), ...(free && p.heroId === null ? { heroless: true } : {}) })), free, noDice }), count: actions.length, roundId: round.id }
   }
 
   /** Tells the relay the session is over, so every phone shows the end screen. Best effort: a relay that is down or already closed is fine. */
@@ -385,11 +446,45 @@ export class Host {
    */
   queuePatch(patch: unknown, worldSeq: number, world: Pick<TabletopWorld, 'entities'>, rolls: readonly string[] = []): void {
     const s = this.state
+    const sent = forRelay(patch, s.draws === true)
+    if (sent === null) return
     const mine = s.unusedRolls.filter(id => rolls.includes(id)).slice(0, MAX_CITED)
     const outcome = claimsOutcome(patch as TabletopPatch, world as TabletopWorld)
     const cite = outcome ? (mine.length ? mine : s.unusedRolls.slice(0, 1)) : []
     s.unusedRolls = s.unusedRolls.filter(id => !cite.includes(id))
-    s.outbox.push({ key: `${s.campaignId}:p:${worldSeq}`, events: [{ type: 'patch', patch: wirePatch(patch), ...(cite.length ? { rollIds: cite } : {}) }], worldSeq, ...(outcome ? { known: ((patch as TabletopPatch).entities ?? []).filter(e => e.hp !== undefined && (!world || world.entities.some(w => w.id === e.id))).map(e => e.id) } : {}) })
+    s.outbox.push({ key: `${s.campaignId}:p:${worldSeq}`, events: [{ type: 'patch', patch: sent, ...(cite.length ? { rollIds: cite } : {}) }], worldSeq, ...(outcome ? { known: ((patch as TabletopPatch).entities ?? []).filter(e => e.hp !== undefined && (!world || world.entities.some(w => w.id === e.id))).map(e => e.id) } : {}) })
+  }
+
+  /** A campaign already in play, for the relay's fresh world: the board, then its drawings where the relay keeps them (#688). */
+  queueBoard(world: TabletopWorld): boolean {
+    const pushes = boardPushes(world)
+    if (!pushes.length) return false
+    const s = this.state
+    // The relay does a key once, and refuses or takes a push whole: each has its own.
+    pushes.forEach((patches, i) => {
+      const events: HostEvent[] = patches.flatMap(p => { const sent = forRelay(p, s.draws === true); return sent === null ? [] : [{ type: 'patch' as const, patch: sent }] })
+      if (events.length) s.outbox.push({ key: `${s.campaignId}:p:${world.seq}${i < pushes.length - 1 ? `:b${i}` : ''}`, events, worldSeq: world.seq })
+    })
+    if (s.draws) this.queueDrawings(world)
+    return true
+  }
+
+  /**
+   * A saved game's drawings, under keys of their own (the relay does a key once, #750) and in one push where they fit, so
+   * the relay counts them as one drawing call.
+   */
+  private queueDrawings(world: TabletopWorld): void {
+    const s = this.state
+    let events: HostEvent[] = [], size = 0, n = 0
+    const push = () => { if (events.length) s.outbox.push({ key: `${s.campaignId}:p:${world.seq}:d${n++}`, events, worldSeq: world.seq }); events = []; size = 0 }
+    for (const patch of drawingPatches(world)) {
+      const event: HostEvent = { type: 'patch', patch: wirePatch(patch) }
+      const length = JSON.stringify(event).length
+      if (size + length > DRAWING_PUSH_CHARS) push()
+      events.push(event)
+      size += length
+    }
+    push()
   }
 
   /** Queues mode state every seat sees (a relay `game` event), e.g. the Tuckaway island view `{ tuckaway: IslandMsg }`. */
@@ -458,65 +553,202 @@ export class Host {
     this.state.outbox.push({ key: `${this.state.campaignId}:n:${key}`, events: [{ type: 'narration', text: capped }] })
   }
 
+  /** What of the board the relay would not take, in words. */
+  private leftOut: string[] = []
+  /** A whole change was turned down, and the relay named no part of it. */
+  private lostChange = false
+  private leftOutSaid = ''
+  /** One plain line on that for the host, not twice in a row for the same parts; null: nothing. */
+  takeLeftOut(): string | null {
+    const parts = [...new Set(this.leftOut.splice(0))], lost = this.lostChange, same = [...parts, ...(lost ? [' '] : [])].join()
+    this.lostChange = false
+    if (!same || same === this.leftOutSaid) return null
+    this.leftOutSaid = same
+    if (lost) return "Loudroll: your friends may not see the last change of the board. If their screens stay wrong: /loudroll-table-unhost, then /loudroll-table-host opens a new link with the whole board (your game stays saved)."
+    return `Loudroll: your friends' screens could not take a part of the board (${parts.slice(0, 3).join(', ')}${parts.length > 3 ? ', and more' : ''}). They have everything else.`
+  }
+
+  /** Drawings the relay left out because the table is over its limit (#750). */
+  private undrawn: Undrawn[] = []
+  /** Those, once: this screen takes them off too, so everyone sees the same name card. */
+  takeUndrawn(): Undrawn[] { return this.undrawn.splice(0) }
+
+  /**
+   * Takes a drawing off at the relay now, ahead of whatever waits in line: a paused table takes this and no other change of
+   * the board (#750). A drawing of the same thing still in line is dropped. False: the relay did not take it, it goes in line.
+   */
+  async sendUndraw(patch: TabletopPatch, id: string, worldSeq: number): Promise<boolean> {
+    const s = this.state
+    for (const item of s.outbox) for (const ev of item.events) {
+      const ready = ev.type === 'patch' ? (ev.patch as TabletopPatch).ready : undefined
+      if (!ready || !Object.hasOwn(ready, id)) continue
+      const { [id]: _off, ...rest } = ready
+      ;(ev.patch as TabletopPatch).ready = rest
+    }
+    const event: HostEvent = { type: 'patch', patch: wirePatch(patch) }
+    const key = `${s.campaignId}:u:${worldSeq}:${id}`
+    try { await this.client.pushEvents([event], key, s.holder); return true } catch { s.outbox.push({ key, events: [event], worldSeq }); return false }
+  }
+
   /**
    * Sends pending pushes in order. A refused patch (422) is dropped and counted
    * as drift; a network or 5xx error stops here and the next poll retries.
+   *
+   * A paused table takes words and refuses changes of the board. Nothing stands in front of the words then: they steer the story
+   * away from what somebody paused for. Board changes and rolls wait in the line, in their order, for the end of the pause; a
+   * drawing does not wait, it is put aside for good (`takeUndrawn`): it may be what they paused for. The relay's own pause, for a
+   * host that went quiet, is nobody's wish: a drawing waits through that one too.
    */
   async flush(): Promise<void> {
     const s = this.state
-    while (s.outbox.length) {
-      const item = s.outbox[0]!
+    let paused = false, asked = false
+    for (let i = 0; i < s.outbox.length;) {
+      const item = s.outbox[i]!
+      if (paused && !passesPause(item)) {
+        if (asked) {
+          this.undrawn.push(...drawingsIn(item.events))
+          item.events = item.events.filter(ev => !onlyDraws(ev))
+        }
+        if (item.events.length) i++
+        else s.outbox.splice(i, 1)
+        continue
+      }
       try {
         const res = await this.client.pushEvents(item.events, item.key, s.holder)
+        // Every answer says whether drawings are kept, so switching them off reaches this table with the next push (#750).
+        if (typeof res.draws === 'boolean') { if (res.draws) s.draws = true; else delete s.draws }
+        if (res.draw_limit) this.undrawn.push(...drawingsIn(item.events))
         s.relaySeq = Math.max(s.relaySeq, res.seq)
         if (item.worldSeq !== undefined) s.worldSeq = Math.max(s.worldSeq, item.worldSeq)
       } catch (e) {
         if (e instanceof RelayError && e.status === 409 && e.code === 'lease_expired') {
-          await this.client.claimLease(s.holder) // our seat lapsed while we were quiet; take it back and retry next poll
+          heard(s, await this.client.claimLease(s.holder)) // our seat lapsed while we were quiet; take it back and retry next poll
           throw e
         }
-        if (e instanceof RelayError && (e.status === 422 || e.status === 400 || (e.status === 409 && e.code === 'duplicate_roll'))) {
+        if (e instanceof RelayError && e.status === 409 && e.code === 'paused') {
+          paused = true
+          asked = e.body.reason !== OFFLINE
+          if (passesPause(item)) i++ // an older relay takes less while it is paused
+          continue
+        }
+        // Something is taken off a creature whose arrival is held: it goes after that, in its place in the line.
+        if (paused && i > 0 && e instanceof RelayError && e.status === 422 && item.events[0]?.type === 'patch') { i++; continue }
+        if (e instanceof RelayError && (e.status === 422 || e.status === 400 || e.status === 413 || (e.status === 409 && e.code === 'duplicate_roll'))) {
           // Rolls the relay will not have cost the hit, not the round (#755): everything that claims nothing is sent again without them.
           const ev = item.events[0]
           const { rest, held } = e.code === 'invalid_roll_citation' && ev?.type === 'patch' && !item.cut
             ? splitClaims(ev.patch as TabletopPatch, { entities: (item.known ?? []).map(id => ({ id })) as TabletopWorld['entities'] }) : { rest: null, held: [] }
           s.rejected += 1
           if (held.length) s.heldBack = [...(s.heldBack ?? []), ...held].slice(-8)
-          if (rest) { s.outbox[0] = { key: `${item.key}:rest`, events: [{ type: 'patch', patch: rest }], cut: true, ...(item.worldSeq !== undefined ? { worldSeq: item.worldSeq } : {}) }; continue }
+          if (rest) { s.outbox[i] = { key: `${item.key}:rest`, events: [{ type: 'patch', patch: rest }], cut: true, ...(item.worldSeq !== undefined ? { worldSeq: item.worldSeq } : {}) }; continue }
+          // Any other part it will not have: that part stays out, and the rest of the board goes (./refused).
+          if (e.code === 'invalid_patch' && (item.cuts ?? 0) < MAX_CUTS) {
+            const n = Number(e.body.index) || 0, bad = item.events[n]
+            const less = bad?.type === 'patch' && !onlyUndraws(bad.patch) ? withoutRefused(bad.patch, Array.isArray(e.body.errors) ? e.body.errors : []) : null
+            if (less) {
+              this.leftOut.push(...less.left)
+              const events = item.events.flatMap((ev, k) => (k !== n ? [ev] : less.rest ? [{ ...ev, patch: less.rest } as HostEvent] : []))
+              if (events.length) { s.outbox[i] = { ...item, events, key: `${item.key.replace(/:c\d$/, '')}:c${(item.cuts ?? 0) + 1}`, cuts: (item.cuts ?? 0) + 1 }; continue }
+            } else if (bad?.type === 'patch' && !onlyUndraws(bad.patch)) this.lostChange = true
+          } else if (e.code === 'invalid_patch' || (e.status === 413 && item.events.some(ev => ev.type === 'patch'))) this.lostChange = true
           s.lastError = `relay refused a ${item.events[0]?.type ?? 'push'}: ${JSON.stringify(e.body.errors ?? e.code).slice(0, 160)}`
         } else throw e
       }
-      s.outbox.shift()
+      s.outbox.splice(i, 1)
     }
   }
+}
+
+/** What a paused table takes: words and game messages, and taking a drawing off. */
+const passesPause = (item: Outgoing): boolean => item.events.every(ev => ev.type !== 'roll' && (ev.type !== 'patch' || onlyUndraws(ev.patch)))
+/** A patch that draws and does nothing else, as the draw tool sends it. */
+const onlyDraws = (ev: HostEvent): boolean => ev.type === 'patch' && Object.keys(ev.patch as object).length > 0 && Object.keys(ev.patch as object).every(k => k === 'drawings' || k === 'ready')
+
+/** What a lease says about the relay: whether it seats the host (#682), and whether it keeps drawings (#688), which it stops saying when off (#750). */
+function heard(s: HostState, lease: { hostHero?: boolean; drawings?: boolean }): void {
+  if (lease.hostHero) s.canPlay = true
+  if (lease.drawings) s.draws = true
+  else delete s.draws
+}
+
+export type Undrawn = { id: string; drawing: string }
+/** The things a push gave a drawing. */
+export const drawingsIn = (events: readonly HostEvent[]): Undrawn[] =>
+  events.flatMap(ev => (ev.type === 'patch' ? Object.entries((ev.patch as TabletopPatch).ready ?? {}).map(([id, drawing]) => ({ id, drawing })) : []))
+
+/** Room for one push of drawings, under the relay's limit on a request body. */
+const DRAWING_PUSH_CHARS = 200_000
+
+/** A patch as it goes to a relay: where the relay keeps no drawings none is sent (#750), only that one comes off. Null: there was nothing else in it. */
+export function forRelay(patch: unknown, draws: boolean): unknown {
+  const wire = wirePatch(patch)
+  if (draws || onlyUndraws(wire)) return wire
+  const bare = stripRawDrawings(wire) as Record<string, unknown>
+  return Object.keys(bare).length || !Object.keys(wire as object).length ? bare : null
 }
 
 /**
  * A patch that rebuilds `world` on a fresh relay world: the scene and every
  * living entity. Sent once when hosting starts from a campaign already in play.
+ * Not the walk within a generated place, nor what was minted in play: `boardPushes` is the whole board.
  */
 export function syncPatch(world: TabletopWorld): TabletopPatch | null {
   const living = world.entities.filter(e => !e.dead)
   // An empty board is still worth sending when the world has a scene of its own (a built game's first place, #370).
   if (!living.length && !world.patches.length) return null
-  // The whole scene, look included (weather, light, props at their tiles), so friends see the place the host sees.
-  const { biome, name, weather, time, season, light, props } = world.scene
+  // The whole scene, look included (weather, light, props at their tiles), so friends see the place the host sees: a
+  // generated place by its recipe, a preset look by its word, a described one by the words it was drawn from (wire.ts).
+  const { biome, name, weather, time, season, light, props, recipe: saved, kit, art } = world.scene
+  // (`gen` is the engine's stamp on a recipe it resolved, not something a patch may carry)
+  const { gen: _gen, ...recipe } = saved ?? {}
   return {
-    scene: { biome, name, clear: true, ...(weather ? { weather } : {}), ...(time ? { time } : {}), ...(season ? { season } : {}), ...(light ? { light } : {}), ...(props?.length ? { props } : {}) },
+    scene: { biome, name, clear: true, ...(saved ? { recipe } : {}), ...(kit ? { kit } : {}), ...(art ? { art } : {}), ...(weather ? { weather } : {}), ...(time ? { time } : {}), ...(season ? { season } : {}), ...(light ? { light } : {}), ...(props?.length ? { props } : {}) },
     entities: living.map(e => ({
       id: e.id, name: e.name, kind: e.kind, sprite: e.sprite, x: e.x, y: e.y,
       ...(e.hp !== undefined ? { hp: e.hp } : {}), ...(e.maxHp !== undefined ? { maxHp: e.maxHp } : {}), ...(e.facing ? { facing: e.facing } : {}), ...(e.gait ? { gait: e.gait } : {}),
+      ...(e.locomotion ? { locomotion: e.locomotion } : {}), ...(e.stance ? { stance: e.stance } : {}), ...(e.scale ? { scale: e.scale } : {}),
     })),
     log: 'The table opens to friends.',
   }
 }
 
-/** The drawings a board holds (#688), for a table that starts from it: what the living wear, then what was drawn ahead, eight to a patch. Sent after `syncPatch`. */
+/** The most steps a board walks from where its generated place began: they ride one push with the scene and everyone on it. */
+const WALK_STEPS = GAME_BATCH - 2
+
+/**
+ * The whole board for a fresh relay world, as pushes of ordinary patches, in order (a relay or a page of any version that
+ * takes live play takes these):
+ * - what was minted in play, or a later move to one of those places or characters is refused, the whole patch with it;
+ * - the scene; where the party has walked from the place's first area (a patch moves one step, #471), and only then
+ *   everyone, so nobody is left behind on the way.
+ */
+export function boardPushes(world: TabletopWorld): TabletopPatch[][] {
+  const sync = syncPatch(world)
+  if (!sync) return []
+  const places = Object.values(world.places ?? {}), cast = Object.values(world.cast ?? {})
+  const minted = Array.from({ length: Math.ceil(Math.max(places.length, cast.length) / MAX_DEFINE) }, (_, i): TabletopPatch[] => {
+    const some = places.slice(i * MAX_DEFINE, (i + 1) * MAX_DEFINE), who = cast.slice(i * MAX_DEFINE, (i + 1) * MAX_DEFINE)
+    return [{ define: { ...(some.length ? { places: some } : {}), ...(who.length ? { npcs: who } : {}) } }]
+  })
+  const { x = 0, y = 0 } = (world.scene.recipe && world.scene.chunk) || {}
+  const walk = [...Array<string>(Math.abs(x)).fill(x > 0 ? 'east' : 'west'), ...Array<string>(Math.abs(y)).fill(y > 0 ? 'south' : 'north')]
+  if (!walk.length || walk.length > WALK_STEPS) return [...minted, [sync]]
+  const { scene, ...rest } = sync
+  return [...minted, [{ scene: scene! }, ...walk.map(go => ({ go })), rest]]
+}
+
+/** A game as it opens to friends: the drawing of a creature that has left goes, here too, so both screens show the same if it comes back (#750). */
+export function forgetGone(world: TabletopWorld): TabletopWorld {
+  const gone = Object.keys(world.drawnAhead ?? {}).filter(id => Object.hasOwn(world.drawnFor ?? {}, id) && !world.entities.some(e => e.id === id))
+  return gone.reduce((w, id) => undraw(w, id).world, world)
+}
+
+/** The drawings a board holds (#688), for a table that starts from it: what the living wear, then what was drawn ahead, eight to a patch. Sent after `syncPatch`, so the relay takes each creature's name from the board. A creature that is gone gets none: only its name says whose the drawing is. */
 export function drawingPatches(world: TabletopWorld): TabletopPatch[] {
   const own = world.drawings ?? {}
   const wants = new Map<string, string>()
   for (const e of world.entities) if (!e.dead && e.drawing && Object.hasOwn(own, e.drawing)) wants.set(e.id, e.drawing)
-  for (const [thing, id] of Object.entries(world.drawnAhead ?? {})) if (!wants.has(thing) && Object.hasOwn(own, id)) wants.set(thing, id)
+  for (const [thing, id] of Object.entries(forgetGone(world).drawnAhead ?? {})) if (!world.entities.some(e => e.id === thing) && Object.hasOwn(own, id)) wants.set(thing, id)
   const pairs = [...wants]
   return Array.from({ length: Math.ceil(pairs.length / 8) }, (_, i) => {
     const some = pairs.slice(i * 8, i * 8 + 8)

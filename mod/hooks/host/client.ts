@@ -18,11 +18,13 @@ export type RollRecord = { id: string; expr: string; rolls: number[]; kept: numb
 export type HostEvent = { type: 'patch'; patch: unknown; rollIds?: string[] } | { type: 'narration'; text: string; to?: number[] } | { type: 'roll'; roll: RollRecord } | { type: 'game'; data: unknown; to?: number[] }
 export type ReadyInfo = { round: number | null; seats: number[]; total: number; all: boolean }
 export type SafetyInfo = { at: number; by: string; seat: number; note: string }
-export type ActionsReply = { actions: RelayAction[]; round?: RelayRound | null; ready?: ReadyInfo; paused?: boolean; safety?: SafetyInfo | null }
+/** The relay paused by itself because this computer went quiet; the next heartbeat ends it. */
+export const OFFLINE = 'host offline'
+export type ActionsReply = { actions: RelayAction[]; round?: RelayRound | null; ready?: ReadyInfo; paused?: boolean; /** Why, in the relay's words; `OFFLINE` is no person's pause. */ pauseReason?: string | null; safety?: SafetyInfo | null }
 export type Created = { campaignId: string; hostToken: string; invite: string; inviteUrl: string; inviteExpires: number; tier: string; maxSeats: number }
 
 /** What a mirror create returns: the host token (stays in the mod) and the watch link, whose viewer token lives only in its #fragment. */
-export type MirrorCreated = { campaignId: string; hostToken: string; watchToken: string; watchUrl: string; tier: string; maxSeats: number; mirror: true }
+export type MirrorCreated = { campaignId: string; hostToken: string; watchToken: string; watchUrl: string; tier: string; maxSeats: number; mirror: true; /** Said only where drawing is on (#750). */ draws?: boolean }
 
 /** A shared spectator link: a read-only seat. Its secret is the link's #fragment and is returned once. */
 export type SpectatorLink = { seat: number; token: string; spectatorUrl: string; links: number; max: number }
@@ -88,10 +90,12 @@ export class RelayClient {
   createMirror(input: { title: string }): Promise<MirrorCreated> {
     return this.req<MirrorCreated>('POST', '/campaigns', { title: input.title, hostName: 'Game Master', mirror: true, proto: 1 }, { 'x-loudroll-mirror': '1' })
   }
-  seats(): Promise<{ seats: Seat[] }> { return this.req('GET', this.c('/seats')) }
+  seats(): Promise<{ seats: Seat[]; /** Sent while a player has no hero on the board (#744). */ heroless?: { spare: string[]; room: boolean } }> { return this.req('GET', this.c('/seats')) }
   admit(seat: number, approve = true): Promise<{ ok: true; seat: number }> { return this.req('POST', this.c('/admit'), { seat, approve }) }
   kick(seat: number): Promise<{ ok: true; seat: number }> { return this.req('POST', this.c('/kick'), { seat }) }
   actions(since: number): Promise<ActionsReply> { return this.req('GET', this.c(`/actions?since=${Math.max(0, since | 0)}`)) }
+  /** Is the open round over? The relay keeps its answer back until it is, for `holdS` seconds at most (an older one answers at once). */
+  wait(holdS: number): Promise<{ round: { id: number; open: boolean; openS?: number; timeUp?: boolean } | null; all: boolean; players: number; paused?: boolean }> { return this.req('GET', this.c(`/wait?hold=${holdS}`)) }
   round(action: 'open' | 'resolve', timerSeconds?: number, autoResolve?: boolean): Promise<{ round: RelayRound; seq: number }> {
     return this.req('POST', this.c('/round'), { action, ...(timerSeconds ? { timerSeconds } : {}), ...(autoResolve ? { autoResolve: true } : {}) })
   }
@@ -100,7 +104,7 @@ export class RelayClient {
     return this.req('POST', this.c('/heartbeat'), { ...(holder ? { holder } : {}), ...(tierToken ? { tierToken } : {}), ...(pass ? { pass } : {}), ...(hostHero !== undefined ? { hostHero } : {}) })
   }
   /** Claims the Game Master seat. `takeover` is the host's explicit hand-over from another client. */
-  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number; /** This table can seat its host too (#682). Missing on an older relay. */ hostHero?: boolean; /** Drawings are switched on there (#688). */ draws?: boolean }> {
+  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number; /** This table can seat its host too (#682). Missing on an older relay. */ hostHero?: boolean; /** Drawings are switched on there (#688). */ drawings?: boolean }> {
     return this.req('POST', this.c('/gm/lease'), { holder, ...(takeover ? { takeover: true } : {}) })
   }
   releaseLease(holder: string): Promise<{ released: boolean }> { return this.req('POST', this.c('/gm/lease'), { holder, release: true }) }
@@ -112,7 +116,7 @@ export class RelayClient {
   setPaused(paused: boolean, reason?: string): Promise<{ paused: boolean; seq: number; round?: RelayRound }> { return this.req('POST', this.c('/pause'), { paused, ...(reason ? { reason } : {}) }) }
   me(): Promise<Record<string, unknown>> { return this.req('GET', this.c('/me')) }
   /** All-or-nothing batch; the key makes a retry safe. */
-  pushEvents(events: HostEvent[], idempotencyKey: string, holder?: string): Promise<{ seqs: number[]; seq: number; duplicate?: boolean; /** Mirror tables only: browsers watching right now. */ viewers?: number; /** Mirror tables only: the page needs the whole present (a viewer connected to an out-of-date copy). */ resync?: boolean; /** Mirror tables only: what the page's viewer clicked since the last answer. */ intents?: { id: string; intent: unknown }[] }> {
+  pushEvents(events: HostEvent[], idempotencyKey: string, holder?: string): Promise<{ seqs: number[]; seq: number; duplicate?: boolean; /** Whether the relay keeps drawings now (#750). Missing on an older relay. */ draws?: boolean; /** The drawing limit this push ran into: its drawings were left out (#750). */ draw_limit?: 'turn' | 'hour'; /** Mirror tables only: browsers watching right now. */ viewers?: number; /** Mirror tables only: the page needs the whole present (a viewer connected to an out-of-date copy). */ resync?: boolean; /** Mirror tables only: what the page's viewer clicked since the last answer. */ intents?: { id: string; intent: unknown }[] }> {
     return this.req('POST', this.c('/events'), { events, ...(holder ? { holder } : {}) }, { 'idempotency-key': idempotencyKey.slice(0, 80) })
   }
   /** A mirror table's listen for the page's clicks: held by the relay up to `waitS` seconds (host only). */

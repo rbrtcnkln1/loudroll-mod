@@ -348,6 +348,8 @@ export type TabletopWorld = {
   drawnSince?: number
   /** How often the draw tool has refused each id in a game played in one session (#688): twice, and its name card stays. */
   drawRefused?: Record<string, number>
+  /** The name (lower case) a refused thing had, so a new one under its id is tried again (#750). */
+  drawRefusedFor?: Record<string, string>
   /** Set by a server with drawing switched on: a thing with no drawing whose name the game cannot draw shows as a paper cut-out. */
   drawAnything?: boolean
   /** Lamplight bedtime state: story turns taken, the sleep timer, and whether the closing has begun (the pane fades to night). */
