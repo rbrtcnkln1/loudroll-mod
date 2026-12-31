@@ -50,6 +50,8 @@ Type each command where you type to Claude, then press Enter.
 
 That is all. After each turn Claude tells what happened and the next turn opens by itself.
 
+**Secret moves.** A friend can send a move only for the Game Master. The others read only that the move is in, and Claude answers that friend alone. You can come across such a move in your Claude Code window, so do not read it out.
+
 **To finish**, type `/loudroll-end`. It saves the game and every friend sees the end screen.
 
 ## If something sticks

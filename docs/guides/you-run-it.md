@@ -25,7 +25,7 @@ The bar at the bottom of the screen always holds your next step, on a phone or a
 ![A friend waiting in the bar, with the Let in button marked](https://loudroll.com/guides/img/gm-door.webp "415x67")
 
 3. Press **Start the game**. Your opening appears on every screen and the first turn begins. If someone is still waiting, you are asked first.
-4. What your friends do shows up in the bar.
+4. What your friends do shows up in the bar. A move marked **Only you read this. Do not tell the others.** is a secret: the friend sent it to you alone. Press **Answer only** and their name to write back to that friend; nobody else sees your answer. Then tell everyone the rest as usual.
 5. To get help, tap **A new place** (or type what you need and press **Ask**). Read the card. Press **Go there now** to show it.
 
 ![A card drafted by Claude for a new place, with the Go there now button marked](https://loudroll.com/guides/img/gm-card.webp "399x320")

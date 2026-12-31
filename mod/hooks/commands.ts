@@ -63,6 +63,7 @@ export const COMMANDS: readonly LoudrollCommand[] = [
   { name: 'loudroll-table-host', sub: 'host', group: 'Play with friends', description: 'Open your table to friends and get an invite link', argumentHint: '[relay URL] [--fallback]', game: 'table' },
   { name: 'loudroll-table-invite', sub: 'invite', group: 'Play with friends', description: 'Copy the invite link again', game: 'table' },
   { name: 'loudroll-table-hero', sub: 'hero', group: 'Play with friends', description: 'Play your own hero in your browser, or give it up with off', argumentHint: '[name | off]', game: 'table' },
+  { name: 'loudroll-table-whose', sub: 'whose', group: 'Play with friends', description: "Put it right when a friend has somebody else's hero", argumentHint: '<hero> = <player>', game: 'table' },
   { name: 'loudroll-table-admit', sub: 'admit', group: 'Play with friends', description: 'Let a waiting player join your table', argumentHint: '<name>', game: 'table' },
   { name: 'loudroll-table-kick', sub: 'kick', group: 'Play with friends', description: 'Remove a player or turn down a join request', argumentHint: '<name>', game: 'table' },
   { name: 'loudroll-table-round', sub: 'round', group: 'Play with friends', description: 'Open the first round (then rounds run by themselves), or play the open one now', argumentHint: '[seconds | now]', game: 'table' },

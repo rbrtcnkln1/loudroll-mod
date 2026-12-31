@@ -1,7 +1,8 @@
 // What the host was told before the table existed, kept for the friends who join it. The opening of a solo game is a
 // reply in the host's chat; without this, round 1 asked friends "What do you do?" with no story on screen. The mod
 // notes each story reply while nobody is hosting, and /loudroll-table-host sends the opening (and where the story has
-// got to) to the phones. It is the same text, never a second story.
+// got to) to the phones. A table with its own Game Master agent lets that one tell it to them afresh (GM_RETELL in
+// register.tsx), and the host's text is what they get when it does not. One of the two, never both.
 //
 // A reply in the host's chat also talks to the host: which hero they want, which command to type, what was placed on
 // the board. None of that is for friends, so `tellingOf` keeps only the story. Pure.
@@ -9,11 +10,16 @@
 import { stripRoundHeader } from './vendor.js'
 import { stripMetaNotes, stripStaging, stripMechanics } from './narration'
 
-export type StoryLog = { title: string; lines: string[] }
+/** `raw`: the same replies as the host read them, for the Game Master to tell the friends from (`toldBefore`). `again`: a saved game taken up again, or one that has had a table. */
+export type StoryLog = { title: string; lines: string[]; raw?: string[]; again?: true }
 export const STORY_KEY = 'loudroll.story'
 /** Tellings kept: the opening and the latest few. */
 export const MAX_STORY_LINES = 6
 const MIN_CHARS = 12
+/** Kept of one reply as the host read it. */
+const MAX_RAW = 2000
+/** The closing question by itself: no story, and nothing leans on it. */
+const ASKS_ONLY = /^\W*what (?:do|will|would) you do(?:,? (?:now|next|first))?\s*\?\W*$/i
 
 /** A sentence that asks the host to choose a hero. */
 const PICK_OFFER = new RegExp([
@@ -39,7 +45,7 @@ const KIND = String.raw`(?:(?:[Tt]he|[Aa]n?) )?(?:[A-Za-z'’-]+ ){0,3}?${CLASS}
 const MORE = String.raw`(?: (?:with|who|of) (?:(?! (?:or|and) )[^,;:.?!()])*)?`
 const JOIN = String.raw`(?: ?[,:(—–] ?| - | )`
 /** Words a choice may hold besides the heroes themselves. */
-const FILLER = new Set('or and either maybe perhaps else someone somebody one of your own a an the new hero heroes character describe make create bring roll build invent give me us name class their kind you can also just tell could may'.split(' '))
+const FILLER = new Set('or and either maybe perhaps else someone somebody one of your own a an the new hero heroes character describe make create bring roll build invent give me us name class their kind you can also just tell could may with'.split(' '))
 /** A question, or a heading, that is about which hero. */
 const CHOOSING = /\b(?:who(?:m|se)?|which|play(?:s|ing)?|pick|choose|be|hero(?:es)?|character)\b/i
 const BE_ONE = /\b(?:be|play(?:s|ing)?|pick|choose|hero)\b/i
@@ -163,12 +169,14 @@ function offerIn(units: { line: number; text: string }[], lines: string[], who: 
 const HOST_ONLY = new RegExp([
   String.raw`(?:^|[\s(\`'"])/[a-z][a-z-]{2,}`, // a slash command
   String.raw`\bloudroll|mcp__|\btoolsearch\b|\btool calls?\b`,
-  String.raw`\b\d+\s*(?:hp|hit points)\b`, // a sheet figure in a sentence ("12 HP and ready")
   String.raw`\binvite link\b|\bside panel\b|\bthe pane\b|\bprompt box\b|\bon your screen\b`,
-  String.raw`\bclaude\b|\bsystem prompt\b|\bgame master'?s? notes?\b|\bsealed\b`,
-  String.raw`^\s*(?:i'?ll|i will|let me|i'?ve|i have|i'?m going to|i am going to)\b.*\b(?:scene|board|map|hero|character|patch|set ?up)\b`,
+  String.raw`\bclaude\b|\bsystem prompt\b|\bgame master(?:'?s? notes?| agent)\b|\bcase\b.*\bsealed\b|\bsealed (?:the|a|your)\b.*\bcase\b`,
+  String.raw`^\s*(?:i'?ll|i will|let me|i'?ve|i have|i'?m going to|i am going to|i can(?:'?t|not)|i could(?:n'?t| not))\b.*\b(?:scene|board|map|hero|character|patch|set ?up)\b`,
   String.raw`^\s*(?:(?:the )?(?:scene|board|map) is (?:now )?(?:set|up|ready|drawn))\b`,
 ].join('|'), 'i')
+
+/** A sheet figure in a sentence ("12 HP and ready"). */
+const FIGURE = /\b\d+\s*(?:hp|hit points)\b/i
 
 /** A line that is not story at all: an aside to the host, or a character sheet. */
 const HOST_ASIDE = /^\s*[([]?\s*(?:ooc|out of character|notes?|tips?|aside|gm note|for the host|host only|setup)\s*[:)\]—-]/i
@@ -181,43 +189,81 @@ const unmark = (line: string) => line
   .replace(/\*\*|__|`/g, '')
   .replace(/(^|[\s("'“‘])\*([^*\n]+)\*/g, '$1$2')
 
+/** The sentences of a reply, and whether each is story a friend may read. `note`: it is a word to the host. */
+function sentences(answer: string, cast: readonly string[], setup: boolean): { line: number; text: string; shown: boolean; note: boolean }[] {
+  const lines = answer.split(/\n+/)
+  const units: { line: number; text: string; shown: boolean; note: boolean }[] = []
+  lines.forEach((line, n) => {
+    if (/^\s*(?:[-*_]\s*){3,}$/.test(line)) return
+    const shown = !SHEET.test(line) && !HOST_ASIDE.test(unmark(line))
+    for (const sentence of unmark(line).split(/(?<=[.!?]["'”’)]?)\s+/)) {
+      const text = sentence.trim()
+      const note = HOST_ONLY.test(text)
+      if (text) units.push({ line: n, text, note, shown: shown && !note && !FIGURE.test(text) && !(setup && /\?\)?$/.test(text)) })
+    }
+  })
+  for (const i of offerIn(units, lines.map(unmark), namesOf(cast))) units[i]!.shown = false
+  return units
+}
+const readable = (answer: unknown): string => stripRoundHeader(stripMechanics(stripStaging(stripMetaNotes(String(answer ?? '')))).trim())
+
+/** Whether a Game Master's opening is story from end to end: no hero pick, command, sheet or note in it, and more than the closing question. */
+export function isStory(answer: string): boolean {
+  const units = sentences(readable(answer), [], false)
+  return units.every(u => u.shown) && units.some(u => !ASKS_ONLY.test(u.text))
+}
+
 /**
  * The story in one reply to the host, fit to show a friend; '' when nothing in it is story. `cast`: the game's own heroes.
  * `setup`: the host has no hero yet, so whatever the reply asks, it asks the host (about their hero, the options, the
  * setup), however it words it. A question somebody says aloud in the story, in quotation marks, stays.
+ * What follows a sentence that was cut leans on it ("A name and a class is enough.", "Gruff stands between her and the wheel."), so
+ * its paragraph ends there. Unless that leaves no story at all (never out of a paragraph with a note to the host in it); `whole`: not then either.
  */
-export function tellingOf(answer: string, cast: readonly string[] = [], setup = false): string {
-  const raw = stripRoundHeader(stripMechanics(stripStaging(stripMetaNotes(String(answer ?? '')))).trim())
+export function tellingOf(answer: string, cast: readonly string[] = [], setup = false, whole = false): string {
+  const raw = readable(answer)
   if (/^\W*ready\b/i.test(raw) && raw.length <= 40) return ''
-  const lines = raw.split(/\n+/)
-  const units: { line: number; text: string; shown: boolean }[] = []
-  lines.forEach((line, n) => {
-    if (/^\s*(?:[-*_]\s*){3,}$/.test(line) || HOST_ASIDE.test(unmark(line))) return
-    const sheet = SHEET.test(line)
-    for (const sentence of unmark(line).split(/(?<=[.!?]["'”’)]?)\s+/)) {
-      const text = sentence.trim()
-      if (text) units.push({ line: n, text, shown: !sheet && !HOST_ONLY.test(text) && !(setup && /\?\)?$/.test(text)) })
-    }
+  const units = sentences(raw, cast, setup)
+  const holed = new Set<number>()
+  const some = units.filter(u => {
+    if (!u.shown && !ASKS_ONLY.test(u.text)) holed.add(u.line)
+    return u.shown && !holed.has(u.line)
   })
-  const offer = offerIn(units, lines.map(unmark), namesOf(cast))
-  const kept = new Map<number, string[]>()
-  units.forEach((u, i) => { if (u.shown && !offer.has(i)) kept.set(u.line, [...(kept.get(u.line) ?? []), u.text]) })
-  const out = [...kept.values()].map(l => l.join(' '))
+  const isTale = (us: readonly { text: string }[]) => us.some(u => !ASKS_ONLY.test(u.text))
+  const notes = new Set(units.filter(u => u.note).map(u => u.line))
+  const kept = isTale(some) || whole ? some : units.filter(u => u.shown && !notes.has(u.line))
+  if (!isTale(kept)) return ''
+  const byLine = new Map<number, string[]>()
+  for (const u of kept) byLine.set(u.line, [...(byLine.get(u.line) ?? []), u.text])
+  const out = [...byLine.values()].map(l => l.join(' '))
   while (out.length && /:\s*$/.test(out[out.length - 1]!)) out.pop() // a line that only introduced what was cut
   const told = out.join('\n\n').trim()
   return told.length >= MIN_CHARS ? told : ''
 }
 
-/** The log after one more reply. `opening` starts it again (a new game, or a recap of an old one). */
-export function noteTelling(prior: unknown, title: string, answer: string, opening: boolean, cast: readonly string[] = [], setup = false): StoryLog | null {
-  const text = tellingOf(answer, cast, setup)
-  if (!text) return null
+/** The log after one more reply. `opening` starts it again (a new game, or a recap of an old one: `again`). */
+export function noteTelling(prior: unknown, title: string, answer: string, opening: boolean, cast: readonly string[] = [], setup = false, again = false): StoryLog | null {
   const log = prior as StoryLog | null
-  const lines = !opening && log && log.title === title && Array.isArray(log.lines) ? [...log.lines] : []
-  lines.push(text)
-  // The first one is the opening: it stays, the middle goes.
-  if (lines.length > MAX_STORY_LINES) lines.splice(1, lines.length - MAX_STORY_LINES)
-  return { title, lines }
+  const same = !opening && log && log.title === title && Array.isArray(log.lines) ? log : null
+  if (!tellingOf(answer, cast, setup)) return null
+  // Later replies have the story before them, so one that only leans on what was cut is left out.
+  const text = tellingOf(answer, cast, setup, !!same?.lines.length)
+  const add = (list: readonly string[], one: string) => {
+    const all = one ? [...list, one] : [...list]
+    if (all.length > MAX_STORY_LINES) all.splice(1, all.length - MAX_STORY_LINES) // the first one is the opening: it stays, the middle goes
+    return all
+  }
+  return {
+    title, lines: add(same?.lines ?? [], text), raw: add(same ? same.raw ?? same.lines : [], String(answer).split('\n').filter(l => !HOST_ASIDE.test(unmark(l))).join('\n').trim().slice(0, MAX_RAW)),
+    ...(again || same?.again ? { again: true as const } : {}),
+  }
+}
+/** The story so far as the host read it, for a Game Master to tell the friends from. Empty for a saved game taken up again, or one that has had a table: its friends get what they always got. */
+export function toldBefore(log: unknown, title: string): string[] {
+  const s = log as StoryLog | null
+  if (!s || s.title !== title || s.again || !Array.isArray(s.lines) || !s.lines.length) return []
+  const raw = (Array.isArray(s.raw) ? s.raw : s.lines).filter((l): l is string => typeof l === 'string' && l.length > 0)
+  return raw.length <= 3 ? raw : [raw[0]!, ...raw.slice(-2)]
 }
 
 /** What friends are sent when the table opens: the opening, then the latest two tellings. */

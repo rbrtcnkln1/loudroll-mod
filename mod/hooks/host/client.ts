@@ -4,18 +4,19 @@
 // Authorization header; it is never put in a URL.
 
 import type { TabletopWorld } from '../../types'
+import type { Said, WhoseAnswer } from '../vendor.js'
 
 export const PROTO = '1'
 
 export type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; ok: boolean; text: string }>
 
 /** `look` is the character the player built (#355): untrusted until clamped (character.ts paneLooks). */
-export type Seat = { seat: number; role: 'host' | 'player'; name: string; status: 'pending' | 'active' | 'kicked'; lastSeen?: number; /** The relay's presence: a live socket, or seen in the last 45 s (absent on an older relay: count as here). */ online?: boolean; look?: unknown; /** The class picked on the join page. */ hero?: string | null; spectator?: boolean; /** A mystery detective's voice and quirks, as the player wrote them (#420): untrusted. */ style?: string; /** The host's own hero, played by the host (#682). */ hostPlay?: boolean; /** The hero on the board that the relay says is this seat's (#717); null: none yet. */ heroId?: string | null }
+export type Seat = { /** How this pair came about, and what the hero is called: said to the host only (#744). */ heroBy?: string; heroName?: string; heroDead?: boolean; seat: number; role: 'host' | 'player'; name: string; status: 'pending' | 'active' | 'kicked'; lastSeen?: number; /** The relay's presence: a live socket, or seen in the last 45 s (absent on an older relay: count as here). */ online?: boolean; look?: unknown; /** The class picked on the join page. */ hero?: string | null; spectator?: boolean; /** A mystery detective's voice and quirks, as the player wrote them (#420): untrusted. */ style?: string; /** The host's own hero, played by the host (#682). */ hostPlay?: boolean; /** The hero on the board that the relay says is this seat's (#717); null: none yet. */ heroId?: string | null }
 export type RelayAction = { id: number; seat: number; name: string; roundId: number; text: string; ts: number; /** Sent "Only for the Game Master" (0.26.0). */ private?: true }
 export type RelayRound = { id: number; open: boolean; openedAt: number; deadline: number | null; autoResolve?: boolean; autoResolved?: boolean }
 /** A roll made by the host's own fair dice, logged on the relay so players see it and patches can cite it. */
 export type RollRecord = { id: string; expr: string; rolls: number[]; kept: number[]; modifier: number; total: number; purpose: string; by: string; source?: 'relay' | 'host' }
-export type HostEvent = { type: 'patch'; patch: unknown; rollIds?: string[] } | { type: 'narration'; text: string; to?: number[] } | { type: 'roll'; roll: RollRecord } | { type: 'game'; data: unknown; to?: number[] }
+export type HostEvent = { type: 'patch'; patch: unknown; rollIds?: string[]; /** Whose heroes are whose, beside the patch (packages/world whose.ts); an older relay reads past it. */ seats?: Said; seatsUnread?: number; /** The host's own word, not Claude's. */ byHost?: true } | { type: 'narration'; text: string; to?: number[] } | { type: 'roll'; roll: RollRecord } | { type: 'game'; data: unknown; to?: number[] }
 export type ReadyInfo = { round: number | null; seats: number[]; total: number; all: boolean }
 export type SafetyInfo = { at: number; by: string; seat: number; note: string }
 /** The relay paused by itself because this computer went quiet; the next heartbeat ends it. */
@@ -104,7 +105,7 @@ export class RelayClient {
     return this.req('POST', this.c('/heartbeat'), { ...(holder ? { holder } : {}), ...(tierToken ? { tierToken } : {}), ...(pass ? { pass } : {}), ...(hostHero !== undefined ? { hostHero } : {}) })
   }
   /** Claims the Game Master seat. `takeover` is the host's explicit hand-over from another client. */
-  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number; /** This table can seat its host too (#682). Missing on an older relay. */ hostHero?: boolean; /** Drawings are switched on there (#688). */ drawings?: boolean; /** `false`: of creatures only. */ things?: boolean; /** `true`: described places get drawn pieces (#688). */ places?: boolean; /** `true`: it reads a described place's whole drawing. Missing on a relay up to 0.25.0. */ placeArt?: boolean }> {
+  claimLease(holder: string, takeover = false): Promise<{ holder: string; expires: number; ttlMs: number; /** It keeps the Game Master's word for whose hero it is (#744). */ whose?: boolean; /** This table can seat its host too (#682). Missing on an older relay. */ hostHero?: boolean; /** Drawings are switched on there (#688). */ drawings?: boolean; /** `false`: of creatures only. */ things?: boolean; /** `true`: described places get drawn pieces (#688). */ places?: boolean; /** `true`: it reads a described place's whole drawing. Missing on a relay up to 0.25.0. */ placeArt?: boolean }> {
     return this.req('POST', this.c('/gm/lease'), { holder, ...(takeover ? { takeover: true } : {}) })
   }
   releaseLease(holder: string): Promise<{ released: boolean }> { return this.req('POST', this.c('/gm/lease'), { holder, release: true }) }
@@ -116,7 +117,7 @@ export class RelayClient {
   setPaused(paused: boolean, reason?: string): Promise<{ paused: boolean; seq: number; round?: RelayRound }> { return this.req('POST', this.c('/pause'), { paused, ...(reason ? { reason } : {}) }) }
   me(): Promise<Record<string, unknown>> { return this.req('GET', this.c('/me')) }
   /** All-or-nothing batch; the key makes a retry safe. */
-  pushEvents(events: HostEvent[], idempotencyKey: string, holder?: string): Promise<{ seqs: number[]; seq: number; duplicate?: boolean; /** Whether the relay keeps drawings now (#750). Missing on an older relay. */ draws?: boolean; /** `false`: of creatures only (#688). */ things?: boolean; /** `true`: described places get drawn pieces (#688). */ places?: boolean; /** `true`: it reads a described place's whole drawing. Missing on a relay up to 0.25.0. */ placeArt?: boolean; /** The drawing limit this push ran into: its drawings were left out (#750). */ draw_limit?: 'turn' | 'hour'; /** Mirror tables only: browsers watching right now. */ viewers?: number; /** Mirror tables only: the page needs the whole present (a viewer connected to an out-of-date copy). */ resync?: boolean; /** Mirror tables only: what the page's viewer clicked since the last answer. */ intents?: { id: string; intent: unknown }[] }> {
+  pushEvents(events: HostEvent[], idempotencyKey: string, holder?: string): Promise<{ seqs: number[]; seq: number; duplicate?: boolean; /** It keeps the word for whose hero it is. */ whose?: boolean; /** What was not kept of one. */ heroes?: WhoseAnswer; /** Whether the relay keeps drawings now (#750). Missing on an older relay. */ draws?: boolean; /** `false`: of creatures only (#688). */ things?: boolean; /** `true`: described places get drawn pieces (#688). */ places?: boolean; /** `true`: it reads a described place's whole drawing. Missing on a relay up to 0.25.0. */ placeArt?: boolean; /** The drawing limit this push ran into: its drawings were left out (#750). */ draw_limit?: 'turn' | 'hour'; /** Mirror tables only: browsers watching right now. */ viewers?: number; /** Mirror tables only: the page needs the whole present (a viewer connected to an out-of-date copy). */ resync?: boolean; /** Mirror tables only: what the page's viewer clicked since the last answer. */ intents?: { id: string; intent: unknown }[] }> {
     return this.req('POST', this.c('/events'), { events, ...(holder ? { holder } : {}) }, { 'idempotency-key': idempotencyKey.slice(0, 80) })
   }
   /** A mirror table's listen for the page's clicks: held by the relay up to `waitS` seconds (host only). */

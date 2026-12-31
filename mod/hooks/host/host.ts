@@ -15,6 +15,8 @@ import type { CastNote } from '../vendor.js'
 import type { MysteryTableState } from '../hostmystery'
 import { MAX_CUTS, withoutRefused } from './refused'
 import { waitingOn, wordsIn, type AutoState } from './autoflow'
+import type { Said, WhosePair, WhoseSeat } from '../vendor.js'
+import { checkSaid, readWhose, whoseGaps, whoseLine, whyNot } from '../vendor.js'
 import { MAX_DEFINE, addNotes, castNotes, readNotes, withNotes, bagName, carried, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
 
 export const POLL_MS = 2000
@@ -39,11 +41,23 @@ export const MAX_GAME_CHARS = 4000
 const MAX_CITED = 10
 
 /** `known`: whose hp a patch claims to change, kept to tell an outcome from a newcomer's starting hp if the relay turns its rolls down. */
-export type Outgoing = { key: string; events: HostEvent[]; worldSeq?: number; known?: string[]; /** Already cut down once: turned down again, it is dropped. */ cut?: true; /** How often a part the relay would not have was left out of it (./refused). */ cuts?: number }
+export type Outgoing = { key: string; events: HostEvent[]; worldSeq?: number; /** Heroes whose word did not fit, as this screen has said already. */ told?: string[]; known?: string[]; /** Already cut down once: turned down again, it is dropped. */ cut?: true; /** How often a part the relay would not have was left out of it (./refused). */ cuts?: number }
 
 export type HostState = {
   /** The friends have been sent a story: what the host was told, or the Game Master's opening (../story). */
   told?: boolean
+  /** The host's own opening, while the Game Master writes one for the friends: sent if that has not come when round 1 opens (../story). */
+  owedStory?: string[]
+  /** The host's chat was still telling the story when the table opened: when that turn ends, the Game Master writes the friends' opening from it, or without it. */
+  storyComing?: true
+  /** The Game Master is to be asked for the opening at the next tick: from this text, or from none. */
+  askStory?: string[]
+  /** The relay keeps the Game Master's word for whose hero it is (#744): its tool asks for it. */
+  whose?: true
+  /** What the relay did not keep of such a word: told to the Game Master with its next answer. */
+  whoseLate?: string
+  /** What the host put right by hand (`/loudroll-table-whose`): told to the Game Master with the next round. */
+  whoseNews?: string[]
   /** The relay can seat the host at this table (#682): "Play your hero" is offered. */
   canPlay?: true
   /** The relay keeps drawings (#688): the draw tool is offered at this table. */
@@ -124,6 +138,8 @@ export type PollResult = {
   safety: string | null
 }
 
+/** What goes to the relay beside a patch. `unread`: answers that named no player, counted there and nothing else. `told`: heroes the Game Master has heard about already. */
+export type Word = { said: Said; unread: number; told?: string[] }
 /** The relay has no such item, or will never take this one. */
 const noPlace = (e: unknown): boolean => e instanceof RelayError && (e.status === 404 || e.status === 400 || e.status === 413)
 
@@ -201,6 +217,7 @@ export class Host {
   async offerHandoff(world?: Pick<TabletopWorld, 'cast'> | null): Promise<{ code: string; expires: number; watchUrl: string | null; heroLeaves?: boolean; /** What the Game Master alone knows about its people could not be put with the table. */ notesStay?: true }> {
     const s = this.state
     if (s.round?.open) throw new Error('A round is open. Resolve it first (/loudroll-table-round), then hand the table over.')
+    if (this.tellOwed()) await this.flush().catch(() => undefined) // the next host's Game Master is not asked for an opening
     // All of them, once more: a table may have run since before they were noted.
     this.noteCast([{ define: { npcs: Object.values(world?.cast ?? {}) } }])
     const kept = await this.saveCast()
@@ -377,6 +394,7 @@ export class Host {
 
   /** Opens a round. By default the relay closes it as soon as every player is ready (the timer still applies). */
   async openRound(seconds = DEFAULT_ROUND_SECONDS, autoResolve = true): Promise<RelayRound> {
+    if (this.tellOwed()) await this.flush().catch(() => undefined) // the friends read it before they are asked what they do
     const { round } = await this.client.round('open', Math.max(10, Math.min(600, Math.round(seconds))), autoResolve)
     this.state.round = round
     this.state.buffered = []
@@ -422,18 +440,21 @@ export class Host {
    * one escaped prompt that wakes the GM. The buffer is cleared.
    * `dice`: this game is played with dice, so a round after one without any asks for a roll.
    */
-  async resolveRound(brief?: string, world?: Pick<TabletopWorld, 'entities'> | null, dice = false): Promise<{ prompt: string; count: number; roundId: number }> {
+  async resolveRound(brief?: string, world?: Pick<TabletopWorld, 'entities'> | null, dice = false, whose = false): Promise<{ prompt: string; count: number; roundId: number }> {
     const { round, actions } = await this.closeRound()
     const s = this.state
     const noDice = !dice || s.rollCount > (s.rollsBefore ?? 0) ? undefined : s.rollCount ? 'round' as const : 'game' as const
     s.rollsBefore = s.rollCount
     // Somebody had no hero at the last poll: ask again, so the line about it is never stale (#744). Older relays send no `heroId`.
     let free: { spare: string[]; room: boolean } | undefined
-    if (this.players.some(p => p.status === 'active' && p.heroId === null)) {
-      try { const seen = await this.client.seats(); this.state.seats = seen.seats; free = seen.heroless } catch { /* the last poll's */ }
+    // Where the tool asks whose hero it is (`whose`), also before any hero stands there (no `heroId` at all then).
+    if (this.players.some(p => p.status === 'active' && !p.spectator && (p.heroId === null || (whose && (!p.heroId || p.heroDead))))) {
+      try { const seen = await this.client.seats(); this.state.seats = seen.seats; free = seen.heroless ?? (whose && this.whoseSeats.every(p => !p.heroId) ? { spare: [], room: true } : undefined) } catch { /* the last poll's */ }
     }
+    const news = this.state.whoseNews ?? []
+    delete this.state.whoseNews
     const heroName = (p: Seat) => world?.entities.find(e => e.id === p.heroId)?.name ?? p.name
-    return { prompt: buildRoundPrompt(round.id, actions, { title: this.state.title, brief, table: this.players.filter(p => p.status === 'active').map(p => ({ seat: p.seat, name: p.name, hero: p.hero, traits: cleanTraits(p.look, p.style), ...(p.hostPlay ? { host: heroName(p) } : {}), ...(free && p.heroId === null ? { heroless: true } : {}) })), free, noDice }), count: actions.length, roundId: round.id }
+    return { prompt: buildRoundPrompt(round.id, actions, { title: this.state.title, brief, table: this.players.filter(p => p.status === 'active').map(p => ({ seat: p.seat, name: p.name, hero: p.hero, traits: cleanTraits(p.look, p.style), ...(p.hostPlay ? { host: heroName(p) } : {}), ...(whose && p.heroId && p.heroName ? { heroId: p.heroId, heroName: p.heroName } : {}), ...(free && !p.spectator && (p.heroId === null || (whose && !p.heroId)) ? { heroless: true } : whose && p.heroDead ? { heroless: true, dead: true } : {}) })), free, noDice, whose, ...(news.length ? { news: `The host has put this right by hand, and it stays so: ${news.join('; ')}. The names are only names. Tell the story with these heroes, and leave them out of whoseHero.` } : {}) }), count: actions.length, roundId: round.id }
   }
 
   /** Tells the relay the session is over, so every phone shows the end screen. Best effort: a relay that is down or already closed is fine. */
@@ -508,7 +529,7 @@ export class Host {
    * `world` is the host world from BEFORE the patch: the relay's rule (packages/world claimsOutcome) counts hp on an
    * entity that already exists as an outcome, with or without `kind`.
    */
-  queuePatch(patch: unknown, worldSeq: number, world: Pick<TabletopWorld, 'entities'>, rolls: readonly string[] = []): void {
+  queuePatch(patch: unknown, worldSeq: number, world: Pick<TabletopWorld, 'entities'>, rolls: readonly string[] = [], word: Word | null = null): void {
     const s = this.state
     const sent = forRelay(patch, s.draws === true, s.placeArt)
     if (sent === null) return
@@ -517,7 +538,7 @@ export class Host {
     const outcome = claimsOutcome(patch as TabletopPatch, world as TabletopWorld)
     const cite = outcome ? (mine.length ? mine : s.unusedRolls.slice(0, 1)) : []
     s.unusedRolls = s.unusedRolls.filter(id => !cite.includes(id))
-    s.outbox.push({ key: `${s.campaignId}:p:${worldSeq}`, events: [{ type: 'patch', patch: sent, ...(cite.length ? { rollIds: cite } : {}) }], worldSeq, ...(outcome ? { known: ((patch as TabletopPatch).entities ?? []).filter(e => e.hp !== undefined && (!world || world.entities.some(w => w.id === e.id))).map(e => e.id) } : {}) })
+    s.outbox.push({ key: `${s.campaignId}:p:${worldSeq}`, events: [{ type: 'patch', patch: sent, ...(cite.length ? { rollIds: cite } : {}), ...(word ? { seats: word.said, ...(word.unread ? { seatsUnread: word.unread } : {}) } : {}) }], worldSeq, ...(word?.told ? { told: word.told } : {}), ...(outcome ? { known: ((patch as TabletopPatch).entities ?? []).filter(e => e.hp !== undefined && (!world || world.entities.some(w => w.id === e.id))).map(e => e.id) } : {}) })
   }
 
   /** A campaign already in play, for the relay's fresh world: the board, then its drawings where the relay keeps them (#688). */
@@ -619,11 +640,74 @@ export class Host {
     this.state.outbox.push({ key: `${this.state.campaignId}:n:${key}`, events: [{ type: 'narration', text: capped }] })
   }
 
+  /** The host's own opening goes to the friends after all: the Game Master's did not come. False when none is owed. */
+  tellOwed(): boolean {
+    const s = this.state, owed = s.owedStory ?? []
+    delete s.owedStory
+    if (!this.awaitsStory || !owed.length) return false // somebody has moved: the answer to that is their story now, an opening after it would be the old one
+    owed.forEach((t, i) => this.queueNarration(t, `story:${i}`))
+    return s.told = true
+  }
+
+  /** The friends have been told nothing and nobody has moved: an opening is still one. */
+  get awaitsStory(): boolean {
+    const { ended, told, round, buffered } = this.state
+    return !ended && !told && (!round || (round.id === 1 && round.open && !buffered.length))
+  }
+
   /** A word to one player: only that seat's screen gets it, live and when it comes back (the relay filters by seat). */
   queuePrivate(seat: number, text: string): void {
     const s = this.state
     s.privateCount = (s.privateCount ?? 0) + 1
     s.outbox.push({ key: `${s.campaignId}:w:${s.privateCount}`, events: [{ type: 'narration', text: text.slice(0, MAX_NARRATION_CHARS), to: [seat] }] })
+  }
+
+  // ---------- whose hero is whose (#744, packages/world whose.ts) ----------
+  /** The players as such a word is read: watchers and people still at the door have no hero. */
+  get whoseSeats(): (WhoseSeat & { heroId?: string | null; by?: string })[] {
+    return this.players.filter(p => p.status === 'active' && !p.spectator).map(p => ({ seat: p.seat, name: p.name, heroId: p.heroId ?? null, by: p.heroBy, ...(p.hostPlay ? { host: true } : {}) }))
+  }
+  private pairs(): Record<string, WhosePair> { return Object.fromEntries(this.whoseSeats.flatMap(p => (p.heroId ? [[p.seat, { id: p.heroId, ...(p.by ? { by: p.by } : {}) }]] : []))) }
+  /**
+   * What the Game Master said with a change to the board, against what this screen knows: what goes along with the change, and one line
+   * on what does not fit. `fresh`: the heroes the change adds. The relay checks again and has the last word (`whoseLate`).
+   */
+  hearWhose(raw: Record<string, unknown>, next: Pick<TabletopWorld, 'entities'>, fresh: readonly string[]): { word: Word | null; line: string } {
+    if (!Object.keys(raw).length && !fresh.length) return { word: null, line: '' }
+    const seats = this.whoseSeats, heroes = next.entities.filter(e => e.kind === 'hero'), before = this.pairs()
+    const read = readWhose(raw, seats, heroes)
+    const { kept, left } = checkSaid(read.said, { heroes, seats, pairs: before, noHost: this.state.tookOver === true, hostHero: this.hostHero?.() || null, fresh: new Set(fresh) })
+    // Until the next poll says it again: who has what now, so the next call in this turn is asked for the right players.
+    for (const p of this.state.seats) if (p.heroId && Object.hasOwn(kept, p.heroId) && kept[p.heroId] !== p.seat) p.heroId = null
+    for (const [id, seat] of Object.entries(kept)) { const p = seat ? this.state.seats.find(x => x.seat === seat) : undefined; if (p && p.heroId !== id) { p.heroId = id; p.heroBy = 'said'; delete p.heroDead; p.heroName = heroes.find(h => h.id === id)?.name } }
+    const gaps = whoseGaps(fresh, read.said, [...read.left, ...left], seats, before, this.pairs(), heroes)
+    // Sent as it was read, also what does not fit here: the relay may know better, and it counts them.
+    return { word: { said: read.said, unread: read.left.length, ...(left.length ? { told: left.map(l => l.id) } : {}) }, line: whoseLine({ left: [...read.left, ...left], unsaid: gaps.unsaid.map(id => ({ id })), nobody: gaps.nobody, waiting: gaps.waiting }, seats) }
+  }
+  /** `/loudroll-table-whose <hero> = <player>`: the host's own word, sent at once and kept as such: Claude's field cannot undo it. With a hero of somebody else, the two change places. */
+  async giveHero(hero: string, player: string, world: Pick<TabletopWorld, 'entities'>): Promise<string> {
+    const s = this.state
+    s.seats = (await this.client.seats()).seats
+    const plain = (t: string) => t.trim().toLowerCase(), heroes = world.entities.filter(e => e.kind === 'hero' && !e.dead)
+    const h = heroes.find(e => plain(e.name) === plain(hero)) ?? heroes.find(e => plain(e.id) === plain(hero))
+    if (!h) return `No hero called "${cleanName(hero)}" is on the board. There ${heroes.length === 1 ? 'is' : 'are'}: ${heroes.map(e => cleanName(e.name)).join(', ') || 'none yet'}.`
+    const p = this.findSeat(player)
+    if (typeof p === 'string') return p
+    if (p.status !== 'active') return `${cleanName(p.name)} is not at the table yet.`
+    if (p.heroId === h.id && p.heroBy === 'host') return `${cleanName(h.name)} is ${cleanName(p.name)}'s hero already.`
+    const owner = this.whoseSeats.find(o => o.heroId === h.id), had = p.heroId === h.id ? undefined : heroes.find(e => e.id === p.heroId)
+    if (owner && owner.seat !== p.seat && !had) return `${cleanName(h.name)} is ${cleanName(owner.name)}'s hero, and ${cleanName(p.name)} has none to give back. Give ${cleanName(owner.name)} another one first.`
+    const said: Said = { [h.id]: p.seat, ...(had ? { [had.id]: owner ? owner.seat : null } : {}) }
+    const res = await this.client.pushEvents([{ type: 'patch', patch: { entities: Object.keys(said).map(id => ({ id })) }, seats: said, byHost: true }], `${s.campaignId}:h:${s.relaySeq}:${h.id}:${p.seat}`, s.holder)
+    if (res.whose !== true) return 'This table cannot change that. Ask Claude to give the hero the name of its player instead.'
+    s.relaySeq = Math.max(s.relaySeq, res.seq)
+    s.seats = (await this.client.seats()).seats
+    const no = res.heroes?.left?.[0]
+    if (no?.why === 'hosts') return `${cleanName(h.name)} is your own hero, so nothing changed. To give it away, type /loudroll-table-hero off first.`
+    if (no || s.seats.find(x => x.seat === p.seat)?.heroId !== h.id) return `Nothing changed${no ? `: ${whyNot(no, this.whoseSeats)}` : ''}. Try again.`
+    const put = (hero: string, of: Seat | WhoseSeat | undefined) => `${cleanName(hero)} is ${of ? `the hero of seat ${of.seat}, ${cleanName(of.name)}` : 'no player\'s hero'}`
+    s.whoseNews = [...(s.whoseNews ?? []), put(h.name, p), ...(had ? [put(had.name, owner)] : [])].slice(-6)
+    return `${cleanName(h.name)} is ${cleanName(p.name)}'s hero now${had ? owner ? `, and ${cleanName(had.name)} is ${cleanName(owner.name)}'s` : `; nobody plays ${cleanName(had.name)}` : ''}. Everybody's screen shows it.`
   }
 
   /** What of the board the relay would not take, in words. */
@@ -690,6 +774,8 @@ export class Host {
         const res = await this.client.pushEvents(item.events, item.key, s.holder)
         // Every answer says whether drawings are kept, so switching them off reaches this table with the next push (#750).
         if (typeof res.draws === 'boolean') { if (res.draws) s.draws = true; else delete s.draws; hearThings(s, res) }
+        const late = res.heroes?.left?.filter(l => !item.told?.includes(l.id)) ?? []
+        if (res.heroes && late.length) s.whoseLate = whoseLine({ left: late, waiting: res.heroes.waiting ?? [] }, this.whoseSeats)
         if (res.draw_limit) this.undrawn.push(...drawingsIn(item.events))
         s.relaySeq = Math.max(s.relaySeq, res.seq)
         if (item.worldSeq !== undefined) s.worldSeq = Math.max(s.worldSeq, item.worldSeq)
@@ -713,7 +799,7 @@ export class Host {
             ? splitClaims(ev.patch as TabletopPatch, { entities: (item.known ?? []).map(id => ({ id })) as TabletopWorld['entities'] }) : { rest: null, held: [] }
           s.rejected += 1
           if (held.length) s.heldBack = [...(s.heldBack ?? []), ...held].slice(-8)
-          if (rest) { s.outbox[i] = { key: `${item.key}:rest`, events: [{ type: 'patch', patch: rest }], cut: true, ...(item.worldSeq !== undefined ? { worldSeq: item.worldSeq } : {}) }; continue }
+          if (rest) { s.outbox[i] = { key: `${item.key}:rest`, events: [{ type: 'patch', patch: rest, ...(ev?.type === 'patch' && ev.seats ? { seats: ev.seats } : {}) }], cut: true, ...(item.worldSeq !== undefined ? { worldSeq: item.worldSeq } : {}) }; continue }
           // Any other part it will not have: that part stays out, and the rest of the board goes (./refused).
           if (e.code === 'invalid_patch' && (item.cuts ?? 0) < MAX_CUTS) {
             const n = Number(e.body.index) || 0, bad = item.events[n]
@@ -747,8 +833,10 @@ function hearThings(s: HostState, said: { things?: boolean; places?: boolean; pl
   else delete s.placeArt
 }
 /** What a lease says about the relay: whether it seats the host (#682), and whether it keeps drawings (#688), which it stops saying when off (#750). */
-function heard(s: HostState, lease: { hostHero?: boolean; drawings?: boolean; things?: boolean; places?: boolean; placeArt?: boolean }): void {
+function heard(s: HostState, lease: { whose?: boolean; hostHero?: boolean; drawings?: boolean; things?: boolean; places?: boolean; placeArt?: boolean }): void {
   hearThings(s, lease)
+  if (lease.whose === true) s.whose = true
+  else delete s.whose
   if (lease.hostHero) s.canPlay = true
   if (lease.drawings) s.draws = true
   else delete s.draws

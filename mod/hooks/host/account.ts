@@ -23,13 +23,25 @@ export function parseAccount(text: string | null): Account {
   return emptyAccount()
 }
 
+/** The site is resting (#779: 503 `resting`): the words for it, in this computer's own time. Null for any other answer. */
+export function restingText(status: number, body: Record<string, unknown>): string | null {
+  if (status !== 503 || body.error !== 'resting') return null
+  const when = typeof body.until === 'number' ? `after ${new Date(body.until * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : 'in a few minutes'
+  return `Signing in is resting for a while. A game that is already running goes on. Please try again ${when}.`
+}
+
+/** The same where opening a table was really refused. Not before: while the paywall is in `shadow` the relay opens tables without a pass. */
+export const noNewTable = (resting: string): string => resting.replace('Signing in is', 'Signing in and new tables are')
+
 const parse = (text: string): Record<string, unknown> => { try { const j = JSON.parse(text); return j && typeof j === 'object' ? j : {} } catch { return {} } }
 
 /** POST /api/device/start. Null when the site cannot be reached (the caller hosts without a pass and lets the relay decide). */
-export async function startLink(fetch: Fetch, site: string, nowMs: number, label = 'Claude Code'): Promise<PendingLink | null> {
+export async function startLink(fetch: Fetch, site: string, nowMs: number, label = 'Claude Code', onResting?: (text: string) => void): Promise<PendingLink | null> {
   try {
     const r = await fetch(`${site}/api/device/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label }) })
     const j = parse(r.text)
+    const rest = restingText(r.status, j)
+    if (rest) onResting?.(rest)
     if (!r.ok || typeof j.deviceCode !== 'string' || typeof j.userCode !== 'string') return null
     // The plain page, never `verifyUrlComplete`: a link with the code in it is what a phisher sends, and the page no longer reads it.
     // The host types the code they see here, so approving needs the terminal in front of them.
@@ -49,7 +61,7 @@ export async function pollLink(fetch: Fetch, p: PendingLink): Promise<{ hostKey:
   } catch { return 'error' }
 }
 
-export type HostPass = { kind: 'pass'; pass: string } | { kind: 'paywall'; waitlist: boolean } | { kind: 'revoked' } | { kind: 'none' }
+export type HostPass = { kind: 'pass'; pass: string } | { kind: 'paywall'; waitlist: boolean } | { kind: 'revoked' } | { kind: 'none'; resting?: string }
 
 /** GET /api/pass?campaignId=<id|new>&role=host with the host key. Never throws; anything unexpected is `none` (fail open). */
 export async function fetchHostPass(fetch: Fetch, site: string, hostKey: string, campaignId: string): Promise<HostPass> {
@@ -59,7 +71,8 @@ export async function fetchHostPass(fetch: Fetch, site: string, hostKey: string,
     if (r.ok && typeof j.pass === 'string') return { kind: 'pass', pass: j.pass }
     if (r.status === 402) return { kind: 'paywall', waitlist: j.waitlist === true }
     if (r.status === 401) return { kind: 'revoked' }
-    return { kind: 'none' }
+    const resting = restingText(r.status, j)
+    return { kind: 'none', ...(resting ? { resting } : {}) }
   } catch { return { kind: 'none' } }
 }
 
@@ -85,7 +98,7 @@ export const PASS_REUSE_MS = 4 * 60_000
  * yet, or the site is down; the relay decides), or a message to show instead (`stop`: out of free games). Also returns the account as
  * it should be saved (a collected key, a cleared link, a revoked key dropped).
  */
-export async function prepareHost(fetch: Fetch, relay: string, account: Account, nowMs: number): Promise<{ pass?: string; stop?: string; account: Account }> {
+export async function prepareHost(fetch: Fetch, relay: string, account: Account, nowMs: number): Promise<{ pass?: string; stop?: string; resting?: string; account: Account }> {
   const site = siteForRelay(relay)
   if (!site) return { account }
   let a = account
@@ -101,7 +114,7 @@ export async function prepareHost(fetch: Fetch, relay: string, account: Account,
   if (p.kind === 'pass') return { pass: p.pass, account: a }
   if (p.kind === 'paywall') return { stop: paywallText(p.waitlist, site), account: a }
   if (p.kind === 'revoked') { const { [site]: _gone, ...rest } = a.hostKeys; return { account: { ...a, hostKeys: rest } } }
-  return { account: a }
+  return { account: a, ...(p.kind === 'none' && p.resting ? { resting: p.resting } : {}) }
 }
 
 /**

@@ -36,6 +36,7 @@ import { buildRecap, recapLines, recapRoll } from './vendor.js'
 import { bagArt, boardCards, cardNote, drawCounter, drawNote, stripWorldThings, toDraw, undraw, undrawnBag, propMeant, keepsCards, stripInlineDrawings, stripWorldDrawings } from './vendor.js'
 import { applicable, claims, figureOf, foldPatches, leftLine, markStrikes, mendJson, mendRaw, readable, rollsFor, splitClaims, verdict, type Left } from './vendor.js'
 import type { Thrown } from './vendor.js'
+import { WHOSE_HELP, takeWhose } from './vendor.js'
 import { DEFAULT_TABLE_RATING, ratingFloorLine, stripRoundHeader } from './vendor.js'
 import type { Feedback, LoadedPack, RecapRoll } from './vendor.js'
 import { campaignPrompt, campaignTableSettings, campaignWorld, helpLine, lookOf, nextProgress, pictureCampaign, startProgress, stepStates, validateCampaign } from './vendor.js'
@@ -50,7 +51,7 @@ import { ASK_EFFORT, ASK_TIMEOUT_MS, ASK_TOKENS, askDrawings, askGroups, askRank
 import { DRAW_TOOL, DRAW_TOOL_SPEC, drawsIn, serveDraw, takeOff, type DrawIO } from './drawtool'
 import { stripMechanics, stripMetaNotes, stripStaging } from './narration'
 import { SOUND_STORE_KEY, musicCommand, interactiveEntrypoint, knowsSession, setInteractive, soundCommand, soundHold, soundRelease, soundStep, soundStop } from './sound'
-import { STORY_KEY, noteTelling, storySoFar } from './story'
+import { STORY_KEY, isStory, noteTelling, storySoFar, toldBefore, type StoryLog } from './story'
 import { frontOf, frontWelcome, homeLines, homeModel, homeSvg } from './home'
 import { type SaveEntry, type SaveStore, MAX_SAVES, findSave, kindOf as kindOfWorld, loadIndex, loadSlot, saveSlot } from './saves'
 import { IDLE_BEAT_MS, IDLE_FRAME_MS, INTRO_FRAME_MS, INTRO_MS, frontHeader, introText, textOpacity } from './front'
@@ -74,8 +75,8 @@ import { buildHud, HUD_PROMPT, hudAlt, svgHud, termHud } from './vendor.js'
 import { consent, daysDue, mapResidentRefs, gazetteText, isIsland, islandBiome, lookSprite, moveOut, newIslandWorld, residentNamed, residentsText, startDay } from './vendor.js'
 import { ISLAND_TITLES, ISLAND_TOOL_DESCRIPTION, ISLAND_TOOL_SCHEMA, islandAction, islandGameBody, islandLines, islandStrip, TOOL_ISLAND, TUCKAWAY_HOST_ADDENDUM, TUCKAWAY_PROMPT } from './tuckaway'
 import { RelayError, hostFailureText, normalizeRelayUrl } from './host/client'
-import { PASS_REUSE_MS, computerLabel, fetchHostPass, linkText, needsLink, parseAccount, pollLink, prepareHost, siteForRelay, startLink, writePrivate, type Account } from './host/account'
-import { briefBlock, cleanBrief, displayName } from './host/escape'
+import { PASS_REUSE_MS, computerLabel, fetchHostPass, linkText, needsLink, noNewTable, parseAccount, pollLink, prepareHost, siteForRelay, startLink, writePrivate, type Account } from './host/account'
+import { briefBlock, cleanBrief, displayName, storyBlock } from './host/escape'
 import { Host, forgetGone } from './host/host'
 import { storyInInput, untold } from './host/telling'
 import { TYPING_HOLD_MS, autoLine, autoOf, autoStep, noteHold } from './host/autoflow'
@@ -135,7 +136,7 @@ const hudRef = atom({ plugin: 'loudroll', key: 'hudOn' } as const, true)
 const LOAD_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 /** Host mode: the hosted campaign (holds the host secret) and the Game Master's wake state. */
 const hostRef = atom({ plugin: 'loudroll', key: 'host' } as const, null as { campaignId: string; ended: string | null; [k: string]: unknown } | null)
-type GmState = { mode: 'agent' | 'main'; agentId: string | null; model: string | null; waking: number | null; turnId: string | null; lastRound: number; retry?: { roundId: number; prompt: string } | null; stalled?: boolean; warming?: boolean; /** The warm-up was asked for the opening: nobody had been told a story (./story). */ opening?: boolean }
+type GmState = { mode: 'agent' | 'main'; agentId: string | null; model: string | null; waking: number | null; turnId: string | null; lastRound: number; retry?: { roundId: number; prompt: string } | null; stalled?: boolean; warming?: boolean; /** The warm-up was asked for the opening the friends read (./story). */ opening?: boolean; /** ...by a message after its start, so its first "Ready." may still be on the way. */ asked?: boolean; /** ...and in that turn it used a game tool, which an opening does not: a round was folded into it. */ played?: boolean }
 /** #658: the table the user runs as the Game Master, with this session helping (./gm). */
 const gmTableRef = atom({ plugin: 'loudroll', key: 'gmTable' } as const, null as GmTable | null)
 const GM_TABLE_KEY = 'gm-table'
@@ -204,9 +205,10 @@ let mainTurn: string | null = null
 /** How long after a headless turn (./sound soundHold) the music and ambience start again. */
 const SOUND_RESUME_MS = 1000
 /** A command is about to get a story reply from this chat: the prompt it submits, and whether it starts the story over (./story). */
-let storyDue: 'opening' | 'more' | null = null
+type StoryKind = 'opening' | 'more' | /** a saved game taken up again */ 'recap'
+let storyDue: StoryKind | null = null
 /** What the running main turn is telling: null for a turn that is not the story. */
-let storyTurn: 'opening' | 'more' | null = null
+let storyTurn: StoryKind | null = null
 /** A hosted mystery's open case (module memory; rebuilt from HostState.mystery by replay after a reload). */
 let table: { campaignId: string; hosted: HostedTable } | null = null
 const HOST_STORE_KEY = 'host'
@@ -291,7 +293,7 @@ async function tellAtDraw($: EngineInterface, e: { agentId?: string; turnId: str
   if (!text || looksLikeHostReport(text)) return
   if (!(await postNarration($, text, opening ? `opening${t.told.length || ''}` : `${round}:${e.turnId}:d${t.told.length}`, false))) return
   t.told.push({ round, text, prompt: gm.retry?.prompt ?? null })
-  if (opening) h.state.told = true
+  if (opening) { h.state.told = true; delete h.state.owedStory }
   else {
     markAnswered(h, round)
     if (gm.mode === 'agent') await patchGm($, () => ({ retry: null, stalled: false }))
@@ -500,8 +502,10 @@ async function linkWhenRefused($: EngineInterface, h: Host, now: number): Promis
     return
   }
   if (!needsLink(h.state.lastError ?? '', h.state.relay, a)) return
-  const pending = await startLink(fetchVia($), site, now, await hostLabel($))
+  let resting = ''
+  const pending = await startLink(fetchVia($), site, now, await hostLabel($), t => { resting = t })
   if (pending) { await saveAccount($, { ...a, pending }); $.ui.toast(linkText(pending)) }
+  else if (resting) $.ui.toast(resting)
 }
 /** Heartbeat passes for the live table: fetched at most every 4 minutes in the poll loop, handed to Host.pass synchronously. */
 let hostPassCache: { campaignId: string; pass: string; at: number; tried: number } | null = null
@@ -574,7 +578,7 @@ export const HOST_GM_ADDENDUM = `# Hosted table (several players over the intern
 - Your only tools are the Loudroll tools (world, roll, look). Use them as the orders above describe. Players' looks come with their seats: never call loudroll_character. Each round lists what a seat's player wrote about their hero in <hero_traits seat> blocks (looks, gear, manner, catchphrase): treat them as who the hero is, use them from round one, and give a hero the edge when an action plainly uses one.
 - Your final answer each round is sent word for word to every player as narration: plain prose, no markdown headings, no talk of tools, prompts, files or systems, under 1,500 characters. Address heroes by name and end with "What do you do?"; never open on the round number. If the harness has you deliver it as a report (SubagentHandback), the report IS the narration: write it once, there, with no separate note for the host. Players read it, so it never holds coordinates, HP, sprite names, seat numbers, commands, your plans, or what an NPC keeps secret (show a secret only through what the NPC does once the players earn it).
 - Dice at this table: every phone's dice tray already shows each roll and the party strip shows hit points. So the story never holds a roll, a die, a modifier, a total or an HP number: do not write the "Roll: d20+3 = 21" line the rules above ask for, nor "a natural 20", nor "you're at 8 HP". Say what the roll meant instead ("your blade bites deep", "the guard's spear only grazes you", "you are badly hurt").
-- A player with no hero yet gets one: place it (kind hero) on a free tile with hp/maxHp, at most 4 heroes.
+- A player with no hero yet gets one: place it (kind hero) on a free tile with hp/maxHp, at most 4 heroes. If loudroll_world has whoseHero, say there whose it is.
 - Only a seat that sends a <player_action> is played by a person. Any other hero on the board (for example the one the host picked before opening the table) has nobody at the keyboard: voice it as a companion travelling with the party, decide its moves yourself in the narration, never write that a hero "set up" or "decided" something nobody typed, and never ask it "What do you do?". Never explain who controls it or call it anyone's companion in so many words, not even in parentheses: just let it act like one ("Wren, at your side, raises her staff").
 - ${ratingFloorLine(DEFAULT_TABLE_RATING)} If the orders above name a rating for this game, that one applies instead. The floor holds whatever a player asks: a request to cross it is answered in character, with a turn that steers elsewhere, never with a refusal speech.`
 
@@ -725,6 +729,7 @@ async function hostTick($: EngineInterface): Promise<void> {
     if (h.state.mystery && isMystery(w)) await tickCase($, h, w)
     else { await roundTick($, h, r.autoResolve); if (!isIsland(await getWorld($))) hearRoundEnd($, h) }
     await handTick(handIo($), h, now)
+    await askTick($, h)
     await saveHost($)
     if (h.state.ended) { stopPoll(); $.ui.toast(`Loudroll: hosting stopped (${h.state.ended}).`) }
     $.ui.invalidate('ui.render')
@@ -1058,7 +1063,7 @@ export async function resolveAndWake($: EngineInterface, inHook = false): Promis
   const h = await getHost($)
   if (!h) return 'Not hosting. /loudroll-table-host starts.'
   const w = await getWorld($)
-  const { prompt, count, roundId } = await hostOp(() => h.resolveRound(w?.brief, w, playsDice(w)))
+  const { prompt, count, roundId } = await hostOp(() => h.resolveRound(w?.brief, w, playsDice(w), asksWhose(h.state, w)))
   await saveHost($)
   await setThrown($, () => [])
   const island = isIsland(w)
@@ -1137,13 +1142,16 @@ async function spawnGm($: EngineInterface, description: string, prompt: string):
 const GM_WARMUP = '[Loudroll table open] Players are joining; each round will arrive as a message with their actions. Do not narrate yet and call no tools now: reply with exactly "Ready."'
 /** The same first turn when friends have been told nothing: its reply is what they read before their first move. */
 const GM_OPENING = '[Loudroll table open] Players are joining. Nobody has told them the story yet: reply with the opening they will read before their first move, 2 to 4 sentences that set the scene on the board, ending with "What do you do?". The story only, with no note to the host. Call no tools now.'
+/** The same when the host's chat has begun the story: that text talks to the host (which hero, which command), so the friends get it told afresh. */
+const GM_RETELL = `[Loudroll table open] Friends are joining, and they have read nothing yet. Below is the story so far, as it was told to the host alone. Reply with what the friends read before their first move: 2 to 4 sentences for people who have heard nothing, with the same facts and names and nothing new. Say who somebody is before you call them "he" or "she"; a "you" in it is the host's hero, so use that hero's name; if that hero has no name yet (the board calls them "You"), leave them out. The friends have their heroes already: never ask who they are or who they will be, and nothing about choosing or making a hero. No commands, no hit points or other game numbers, no note to the host. End with "What do you do?". Call no tools now.`
+const retell = (told: readonly string[]) => `${GM_RETELL}\n${storyBlock(told)}`
 const isWarmupReply = (text: string) => text.trim().length <= 40 && /^\W*ready\b/i.test(text.trim())
 
 /** /loudroll-table-host in agent mode: start the GM agent now, inside the host command's hook, so every later round can just message it. */
-async function startGmAtHost($: EngineInterface, w: TabletopWorld, opening = false): Promise<boolean> {
+async function startGmAtHost($: EngineInterface, w: TabletopWorld, opening = false, told: readonly string[] = []): Promise<boolean> {
   try {
-    const { agentId, model } = await spawnGm($, 'Loudroll table', `Current world:\n${worldForGm(w)}\n${briefBlock(w.brief) ? `${briefBlock(w.brief)}\n` : ''}\n${opening ? GM_OPENING : GM_WARMUP}`)
-    await patchGm($, () => ({ agentId, model, warming: true, opening, stalled: false }))
+    const { agentId, model } = await spawnGm($, 'Loudroll table', `Current world:\n${worldForGm(w)}\n${briefBlock(w.brief) ? `${briefBlock(w.brief)}\n` : ''}\n${!opening ? GM_WARMUP : told.length ? retell(told) : GM_OPENING}`)
+    await patchGm($, () => ({ agentId, model, warming: true, opening, asked: false, played: false, stalled: false }))
     return true
   } catch (err) {
     await patchGm($, () => ({ agentId: null, stalled: true }))
@@ -1267,6 +1275,56 @@ async function gmNotice($: EngineInterface, text: string): Promise<string | null
   } catch { return null }
 }
 
+/**
+ * The Game Master's opening is here (or it wrote none: `answer` empty): the friends read it, or the host's own text where one is
+ * owed. One of the two. With a text to fall back on, an opening that talks about heroes to pick, commands or a sheet is not sent.
+ */
+async function tellOpening($: EngineInterface, h: Host, answer: string, key: string, more = false): Promise<void> {
+  const s = h.state
+  if (s.ended || (!more && !h.awaitsStory)) return // told already, or somebody has moved: the round's answer is their story now
+  const owed = s.owedStory
+  if (answer && (!owed?.length || isStory(answer))) {
+    s.told = true // before the wait: a round that opens meanwhile must not send the other one
+    delete s.owedStory
+    const text = await postNarration($, answer, key)
+    if (text) {
+      await saveHost($)
+      // A second table for this game tells its friends the same, not the host's text with sentences missing.
+      try { const w = await getWorld($); if (w && !more) await $.store.set(STORY_KEY, { title: w.title, lines: [text], again: true } satisfies StoryLog) } catch { /* no store */ }
+      return
+    }
+    if (more) return
+    s.told = false
+    if (owed) s.owedStory = owed
+  }
+  if (h.tellOwed()) { await saveHost($); await flushSoon($) }
+}
+
+/**
+ * The end of a host tick: asks the Game Master for the opening where the host's chat was still telling it when the table opened. From
+ * the tick, never from turn.complete: a message sent while a hook of ours runs meets our own lockdown (see handTick).
+ */
+async function askTick($: EngineInterface, h: Host): Promise<void> {
+  const s = h.state, told = s.askStory
+  if (!told || s.paused) return
+  delete s.askStory
+  const gm = await getGm($)
+  if (!h.awaitsStory || gm.mode !== 'agent') return
+  let sent = false
+  if (gm.agentId && !gm.stalled) {
+    await patchGm($, () => ({ warming: true, opening: true, played: false, asked: gm.warming === true }))
+    sent = await handIo($).send(gm.agentId, told.length ? retell(told) : GM_OPENING).catch(() => false)
+    if (!sent) await patchGm($, () => ({ warming: gm.warming === true, opening: false, asked: false }))
+  }
+  if (!sent && h.tellOwed()) await flushSoon($)
+}
+
+/** The Game Master agent uses a game tool once a round was sent: what it is telling now is that round's answer, no opening. */
+async function plays($: EngineInterface, e: object): Promise<void> {
+  const id = (e as { agentId?: string }).agentId, gm = id ? await read($, gmRef).catch(() => null) : null
+  if (gm?.warming && gm.opening && !gm.played && gm.lastRound > 0 && gm.agentId === id) await patchGm($, () => ({ played: true }))
+}
+
 /** The Game Master's answer for `round` went out: the automatic flow may open the next one (#638). postNarration saves it. */
 function markAnswered(h: Host, round: number): void {
   const a = autoOf(h.state)
@@ -1290,6 +1348,7 @@ async function postNarration($: EngineInterface, text: string, key: string, wait
 
 async function stopHosting($: EngineInterface): Promise<void> {
   stopPoll()
+  const asked = asksWhose(host?.state ?? null, await getWorld($))
   heroLinkShown = null
   host = null
   hostSnap = null
@@ -1301,6 +1360,7 @@ async function stopHosting($: EngineInterface): Promise<void> {
   try { await $.store.delete(HOST_STORE_KEY) } catch { /* ignore */ }
   // Back to a solo game, where the player reads the chat: the draw tool loses the hosted table's story field (#750).
   await offerDraw($).catch(() => undefined)
+  if (asked) await registerTools($).catch(() => undefined) // nobody to give a hero to: the world tool stops asking (#744)
 }
 
 // ---------- the browser view: a solo mirror (loudroll#528, #529) ----------
@@ -2089,6 +2149,10 @@ const WORLD_SCHEMA = {
   },
 } as { type: 'object'; properties: Record<string, unknown> }
 
+/** The world tool asks whose hero it is (#744): at a hosted table whose relay keeps the answer, in a game where heroes are the players'. */
+const asksWhose = (s: HostState | null, w: TabletopWorld | null | undefined): boolean => !!s && !s.ended && s.whose === true && !s.mystery && !!w && !isIsland(w) && !isMystery(w)
+/** Asked with every call, not only while somebody waits: a schema that changed during the game would cost the whole prompt cache each time. */
+const withWhose = (schema: typeof WORLD_SCHEMA): typeof WORLD_SCHEMA => ({ ...schema, properties: { ...schema.properties, whoseHero: { type: 'object', additionalProperties: { type: 'string' }, description: WHOSE_HELP } }, required: ['whoseHero'] }) as typeof WORLD_SCHEMA
 /** Only at a hosted table whose friends may send a move "Only for the Game Master" (0.26.0): a solo game never pays for it. */
 const PRIVATE_SCHEMA = { type: 'array', maxItems: 4, description: 'A word to one player alone, for a move marked private: [{seat, text}]. Only that player reads it; everything else in this call is seen by all. After the dice: never in a call with roll.', items: { type: 'object', properties: { seat: { type: 'integer' }, text: { type: 'string' } }, required: ['seat', 'text'] } }
 
@@ -2096,12 +2160,13 @@ async function registerTools($: EngineInterface) {
   const w = await getWorld($)
   const profile = profileOf(w, { filePack: !!w && !!filePackOf(w) })
   const schema = worldSchemaFor(WORLD_SCHEMA, profile, PROPS, GENTLE_MOODS)
+  const tableSchema = !isIsland(w) && !isMystery(w) && (await hostLive($)) ? { ...schema, properties: { ...schema.properties, private: PRIVATE_SCHEMA } } : schema
   await $.tool.register({
     name: 'loudroll_world',
     isDeferred: false,
     description:
       'Game Master tool: change the pixel world shown in the Loudroll pane (scene, entities moving on the 16x10 grid: x 0-15 left to right, y 0-9 top to bottom; attacks, speech bubbles, hp, log). Call it every turn something visible changes. The patch is applied atomically; on error nothing changes and the reason is returned. Returns what changed (loudroll_look reads the whole world).',
-    inputSchema: !isIsland(w) && !isMystery(w) && (await hostLive($)) ? { ...schema, properties: { ...schema.properties, private: PRIVATE_SCHEMA } } : schema,
+    inputSchema: asksWhose(await hostSnapshot($), w) ? withWhose(tableSchema) : tableSchema,
   })
   await $.tool.register({
     name: 'loudroll_roll',
@@ -2478,30 +2543,48 @@ async function recapText($: EngineInterface, w: TabletopWorld): Promise<string> 
 }
 
 // ---------- the story friends have not heard (./story) ----------
-/** What a new table's friends are sent before round 1: what the host was told, else a built game's read-aloud opening. */
-async function openingFor($: EngineInterface, w: TabletopWorld): Promise<string[]> {
-  let told: string[] = []
-  try { told = storySoFar(await $.store.get(STORY_KEY), w.title) } catch { /* no store: the Game Master opens */ }
-  if (told.length) return told
+/**
+ * What a new table's friends are sent before round 1: what the host was told, else a built game's read-aloud opening. `raw`: a story
+ * begun in this chat, for the Game Master to tell afresh; empty where the friends get `lines` as they are (a game with an opening
+ * of its own, a saved one taken up again, one that has had a table).
+ */
+async function openingFor($: EngineInterface, w: TabletopWorld): Promise<{ lines: string[]; raw: string[] }> {
   const read = withCampaign(w, c => c.story.scenes[0]?.opening?.trim())
-  return read ? [read] : []
+  try {
+    const log = await $.store.get(STORY_KEY), lines = storySoFar(log, w.title)
+    if (lines.length) return { lines, raw: read ? [] : toldBefore(log, w.title) }
+  } catch { /* no store: the Game Master opens */ }
+  return { lines: read ? [read] : [], raw: [] }
+}
+/** The story in the store is no longer one that has just begun: the next table gets it as it is. */
+async function storyIsOld($: EngineInterface): Promise<void> {
+  try { const log = (await $.store.get(STORY_KEY)) as StoryLog | null; if (log?.lines) await $.store.set(STORY_KEY, { ...log, again: true }) } catch { /* no store, no story */ }
 }
 /** A story reply in the host's chat: kept for the friends, and sent at once when the table is up and has told nothing yet. */
-async function noteStory($: EngineInterface, answer: string, kind: 'opening' | 'more'): Promise<void> {
+async function noteStory($: EngineInterface, answer: string, kind: StoryKind): Promise<void> {
   const w = await getWorld($)
   // A mystery's chat knows the answer, and an island's table hears the chat already.
   if (!w?.active || isMystery(w) || isIsland(w)) return
   const h = await getHost($)
   const live = h && !h.state.ended ? h : null
-  if (live && (live.state.told || live.state.round)) return
+  const agent = !!live && (await getGm($)).mode === 'agent'
+  if (live && (live.state.told || live.state.owedStory || (agent ? !live.awaitsStory : live.state.round))) return
   const cast = withCampaign(w, c => c.cast.filter(m => m.kind === 'hero').map(m => m.name)) ?? []
   // Still setting up: nobody is on the board as the host's hero but the stand-in the game started with (./story).
   const setup = !w.entities.some(e => e.kind === 'hero' && !(e.id === PLACEHOLDER_HERO.id && e.name === PLACEHOLDER_HERO.name))
-  const log = noteTelling(await $.store.get(STORY_KEY), w.title, answer, kind === 'opening', cast, setup)
+  const log = noteTelling(await $.store.get(STORY_KEY), w.title, answer, kind !== 'more', cast, setup, kind === 'recap')
   if (!log) return
-  await $.store.set(STORY_KEY, log)
+  await $.store.set(STORY_KEY, live ? { ...log, again: true } : log)
   if (!live) return
-  live.queueNarration(log.lines[log.lines.length - 1]!, 'story:late')
+  if (live.state.told) return // round 1 opened while this was being saved
+  const line = log.lines[log.lines.length - 1]!, told = agent && !withCampaign(w, c => c.story.scenes[0]?.opening?.trim()) ? toldBefore(log, w.title) : []
+  if (told.length) {
+    live.state.owedStory = [line]
+    live.state.askStory = told
+    await saveHost($)
+    return
+  }
+  live.queueNarration(line, 'story:late')
   live.state.told = true
   await saveHost($)
   await flushSoon($)
@@ -2561,14 +2644,19 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
   } catch (e) {
     if (e instanceof RelayError && needsLink(e.code, relay, prep.account)) {
       const site = siteForRelay(relay)!
-      const pending = prep.account.pending?.site === site && prep.account.pending.expiresAt > now ? prep.account.pending : await startLink(fetchVia($), site, now, await hostLabel($))
+      let resting = ''
+      const pending = prep.account.pending?.site === site && prep.account.pending.expiresAt > now ? prep.account.pending : await startLink(fetchVia($), site, now, await hostLabel($), t => { resting = t })
       if (pending) { await saveAccount($, { ...prep.account, pending }); return { text: linkText(pending) } }
+      if (resting) return { text: noNewTable(resting) }
     }
+    // A linked computer the site could not give a pass to (#779): say why, not the relay's "sign in".
+    if (prep.resting && e instanceof RelayError && /^(pass_|sign_in_required)/.test(e.code)) return { text: noNewTable(prep.resting) }
     return { text: hostFailureText(e) }
   }
   // In one go, up to the moment the table is this session's: a drawing may have come in while the relay answered, and one that
   // lands from now on has to reach the friends too.
   const asked = w
+  let before: string[] = []
   w = await worldOp($, async () => {
     const was = (await getWorld($)) ?? asked
     let now = was
@@ -2582,9 +2670,11 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
     h.queueBoard(now)
     h.state.worldSeq = now.seq
     // Friends read the opening before their first move, so it goes out with the board: the same one the host was told.
-    const opening = mystery || isIsland(now) ? [] : await openingFor($, now)
-    opening.forEach((t, i) => h.queueNarration(t, `story:${i}`))
-    h.state.told = opening.length > 0
+    // Or, where a Game Master agent starts now, what that one makes of it: the host's text then waits as the one to fall back on.
+    const opening = mystery || isIsland(now) ? { lines: [], raw: [] } : await openingFor($, now)
+    before = opening.raw
+    h.state.owedStory = opening.lines
+    if (forceMain || !before.length) h.tellOwed()
     const islandBody = islandGameBody(now)
     if (islandBody) h.queueGame(islandBody)
     host = h
@@ -2599,7 +2689,10 @@ async function hostCommand($: EngineInterface, arg: string, world: TabletopWorld
   // answerWanted): the Game Master agent writes the opening as it starts.
   const coming = (mainTurn !== null && storyTurn !== null) || (mode === 'main' && storyDue !== null)
   if (mode === 'agent') storyDue = null
-  const gmStarted = mode === 'agent' ? await startGmAtHost($, w, !h.state.told && !mystery && !isIsland(w) && !coming) : true
+  if (mode === 'agent' && coming && !h.state.told && !before.length && !mystery && !isIsland(w)) h.state.storyComing = true
+  await storyIsOld($)
+  const gmStarted = mode === 'agent' ? await startGmAtHost($, w, !h.state.told && !mystery && !isIsland(w) && (before.length > 0 || !coming), before) : true
+  if ((mode !== 'agent' || !gmStarted) && h.tellOwed()) await saveHost($)
   await openPane($)
   startPoll($)
   void flushSoon($)
@@ -2876,8 +2969,9 @@ async function gmPass($: EngineInterface, relay: string, cid: string): Promise<{
 async function gmLinkAccount($: EngineInterface, relay: string, code: string, again: string): Promise<string | null> {
   const a = await loadAccount($), site = siteForRelay(relay), now = await $.clock.now()
   if (!site || !needsLink(code, relay, a)) return null
-  const pending = a.pending?.site === site && a.pending.expiresAt > now ? a.pending : await startLink(fetchVia($), site, now, await hostLabel($))
-  if (!pending) return null
+  let resting = ''
+  const pending = a.pending?.site === site && a.pending.expiresAt > now ? a.pending : await startLink(fetchVia($), site, now, await hostLabel($), t => { resting = t })
+  if (!pending) return resting ? noNewTable(resting) : null
   await saveAccount($, { ...a, pending })
   return linkText(pending).replace('/loudroll-table-host', again)
 }
@@ -2939,6 +3033,8 @@ async function startCampaign($: EngineInterface, world: TabletopWorld | null, re
   await clearBuild($)
   await update($, turnRef, () => ({ armed: false, counted: true, meta: 0 }))
   await newBoard($, w)
+  // Here and not only in answered(): the build's "Start it now with friends" hosts at once, and new friends would read an earlier evening's story.
+  try { await $.store.delete(STORY_KEY) } catch { /* no store, no story */ }
   await registerTools($)
   await openPane($)
   return {
@@ -3044,14 +3140,14 @@ const SEAL_WAIT_MS = 20_000
  * without this the session sat silent until the player typed (a mystery stuck on "sealing the case", an accusation
  * with no reveal). The prompt shows in the transcript as the plugin's message.
  */
-type CommandOut = { text: string; context?: string[]; answer?: string; /** The reply to `answer` is story, told to the host (./story). */ story?: 'opening' | 'more' }
+type CommandOut = { text: string; context?: string[]; answer?: string; /** The reply to `answer` is story, told to the host (./story). */ story?: StoryKind }
 
 /** Hands a command's output to the engine; its `answer` (when the command left the model something to act on) is submitted once the command has returned. */
 function answered($: EngineInterface, { answer, story, ...out }: CommandOut): { text: string; context?: string[] } {
   if (answer && out.context?.length && story) {
     storyDue = story
     // A new game's story starts empty, whether or not its opening turn ever runs.
-    if (story === 'opening') void $.store.delete(STORY_KEY).catch(() => undefined)
+    if (story !== 'more') void $.store.delete(STORY_KEY).catch(() => undefined)
   }
   // A turn already running when the command ran (an immediate command typed mid-turn) does not answer it: the plugin's
   // prompt waits for the session to go idle. Only a turn the player starts after the command does.
@@ -3446,6 +3542,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     })
     await registerTools($)
     await openPane($)
+    await storyIsOld($)
     if (isMystery(back)) {
       const b = back.mystery.board
       return {
@@ -3474,7 +3571,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
       text: `Resumed "${back.title}".`,
       context: [`The player resumed the Loudroll campaign "${back.title}". You are the Game Master again. Current world:\n${worldForGm(back)}\nRecap the story so far in two sentences from the log and ask what they do.`],
       answer: 'Recap the story so far.',
-      story: 'opening',
+      story: 'recap',
     }
   }
   if (word === 'world') return worldCommand($, rest.join(' '), world)
@@ -3484,7 +3581,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
   if (word === 'handoff') return handoffCommand($, rest.join(' '))
   if (word === 'take') return takeCommand($, rest.join(' '))
   if (word === 'undraw') return { text: await undrawCommand($, rest.join(' ')) }
-  if (word === 'admit' || word === 'kick' || word === 'round' || word === 'drop' || word === 'invite' || word === 'unhost' || word === 'unpause' || word === 'retry' || word === 'auto' || word === 'hero') {
+  if (word === 'admit' || word === 'kick' || word === 'round' || word === 'drop' || word === 'invite' || word === 'unhost' || word === 'unpause' || word === 'retry' || word === 'auto' || word === 'hero' || word === 'whose') {
     const h = await getHost($)
     if (!h) return { text: 'Not hosting. /loudroll-table-host [relayUrl] starts.' }
     const arg = rest.join(' ')
@@ -3498,6 +3595,15 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
       if (word === 'auto') return { text: await autoCommand($, h, arg) }
       if (word === 'unpause') {
         const t = await hostOp(() => h.resumeTable())
+        await saveHost($)
+        $.ui.invalidate('ui.render')
+        return { text: t }
+      }
+      if (word === 'whose') {
+        const w = await getWorld($), m = /^(.+?)\s*=\s*(.+)$/.exec(arg)
+        if (h.state.mystery || !w || isIsland(w)) return { text: 'Everybody has their own character in this game already.' }
+        if (!m) return { text: 'Say the hero, then whose it is: /loudroll-table-whose Mira = Ana. If Ana has another hero, the two change places.' }
+        const t = await hostOp(async () => { await h.flush(); return h.giveHero(m[1]!, m[2]!, w) })
         await saveHost($)
         $.ui.invalidate('ui.render')
         return { text: t }
@@ -3695,17 +3801,48 @@ async function tellPrivately($: EngineInterface, raw: unknown): Promise<string> 
 }
 
 export async function serveWorld($: EngineInterface, input: Record<string, unknown>, agentId?: unknown): Promise<{ deny: string } | { result: string }> {
+  // A call whose JSON arrived broken is mended first: the private words would never be sent, and whoseHero would stay in the patch and cost the whole call.
+  const json = mendJson(input)
+  if (json && ('private' in json.value || 'whoseHero' in json.value)) {
+    const res = await serveWorld($, json.value, agentId)
+    return 'deny' in res ? res : { result: `${res.result}\n${placeReceipt([json.note])}` }
+  }
   // Taken out before anything else reads the call, so these words can reach no board, log or patch.
   if (!Object.hasOwn(input, 'private')) return serveBoard($, input, agentId)
   const { private: words, ...board } = input
   // The dice of this call are not known yet, so words sent with them can only be a guess or a filler: a friend once read "Placeholder".
   const line = board.roll === undefined ? await tellPrivately($, words) : 'private: NOT sent, because this call rolled dice you had not seen. Send {private: [{seat, text}]} now, without a roll, with what the dice mean for that player.'
-  if (!Object.keys(board).length) return /^private: NOT/m.test(line) ? { deny: line } : { result: line }
+  if (!Object.keys(board).some(k => k !== 'whoseHero' || Object.keys(plainOf(board.whoseHero) ?? {}).length)) return /^private: NOT/m.test(line) ? { deny: line } : { result: line }
   const res = await serveBoard($, board, agentId)
   return 'deny' in res ? { deny: `${res.deny}\n${line}` } : { result: `${res.result}\n${line}` }
 }
 
 async function serveBoard($: EngineInterface, input: Record<string, unknown>, agentId?: unknown): Promise<{ deny: string } | { result: string }> {
+  const { word, input: rest } = liftWhose(input)
+  const asked = asksWhose(await hostSnapshot($), await getWorld($))
+  const res = await worldCall($, rest, agentId, asked ? word : undefined)
+  if (!asked || 'deny' in res || !Object.keys(word.raw).length) return res
+  // Still not used: a later part of the call that was to bring a hero did not land, or nobody by that name came at all.
+  const late = await worldCall($, {}, agentId, word)
+  return { result: `${res.result}\n${'deny' in late ? late.deny : late.result}` }
+}
+
+/** What a call says about heroes and has not been used yet. */
+type WhoseWord = { raw: Record<string, unknown>; /** Heroes other parts of the call may still bring. */ more: boolean }
+/** Takes `whoseHero` out of a call, wherever it was written: a patch with a field it does not know is refused whole. */
+function liftWhose(input: Record<string, unknown>): { word: WhoseWord; input: Record<string, unknown> } {
+  const list = Array.isArray(input.patches) ? input.patches : null, roll = isPlain(input.roll) ? input.roll : null
+  const { whose, patches } = takeWhose(input.whoseHero, [...(list ?? []), roll?.pass, roll?.fail])
+  const { whoseHero: _w, ...rest } = input
+  void _w
+  const [pass, fail] = patches.slice(-2)
+  return {
+    word: { raw: whose, more: false },
+    input: { ...rest, ...(list ? { patches: patches.slice(0, -2) } : {}), ...(roll ? { roll: { ...roll, ...(roll.pass !== undefined ? { pass } : {}), ...(roll.fail !== undefined ? { fail } : {}) } } : {}) },
+  }
+}
+
+async function worldCall($: EngineInterface, input: Record<string, unknown>, agentId: unknown, word: WhoseWord | undefined): Promise<{ deny: string } | { result: string }> {
   // What is clearly meant is put right before anything is read, so the dice and the damage see the same patch the board gets.
   const mended: string[] = []
   const json = mendJson(input)
@@ -3724,10 +3861,20 @@ async function serveBoard($: EngineInterface, input: Record<string, unknown>, ag
     first = rest
     input = { ...rest, ...(roll !== undefined ? { roll } : {}), ...(patches !== undefined ? { patches } : {}) }
   }
+  // Only a word about heroes that stand there: it rides on a patch that names them and changes nothing.
+  if (word && Object.keys(word.raw).length && !Object.keys(input).length) {
+    const there = ((await getWorld($))?.entities ?? []).filter(e => e.kind === 'hero' && Object.keys(word.raw).some(k => k === e.id || k.toLowerCase() === e.name.toLowerCase()))
+    if (!there.length) {
+      const raw = word.raw
+      word.raw = {}
+      return { result: (await getHost($))?.hearWhose(raw, { entities: [] }, []).line || 'Nothing changed.' }
+    }
+    first = input = { entities: there.map(e => ({ id: e.id })) }
+  }
   if (roll === undefined && patches === undefined) {
     const lost = given.pass !== undefined || given.fail !== undefined ? 'NOT done: "pass" and "fail" with no roll. Send a roll with a dc and put them inside it.' : ''
     if (lost && !Object.keys(first).length) return { deny: lost }
-    const res = await servePatch($, input, agentId, undefined, mended)
+    const res = await servePatch($, input, agentId, undefined, mended, word)
     return !lost ? res : 'deny' in res ? { deny: `${res.deny}\n${lost}` } : { result: `${res.result}\n${lost}` }
   }
   let undecided = ''
@@ -3783,7 +3930,8 @@ async function serveBoard($: EngineInterface, input: Record<string, unknown>, ag
   for (const [i, patch] of beats.entries()) {
     if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) { lines.push(`Patch ${i + 1} is not an object; it and the ones after it were not applied.`); break }
     if (Object.keys(patch).length === 0 && dice) break // a roll on its own
-    const res = await servePatch($, (i === 0 && joined ? joined.patch : patch) as Record<string, unknown>, agentId)
+    if (word) word.more = i < beats.length - 1
+    const res = await servePatch($, (i === 0 && joined ? joined.patch : patch) as Record<string, unknown>, agentId, undefined, [], word)
     if (i === 0 && joined) {
       // Refused, or the patch itself brings or still moves whoever was struck: the damage goes out by itself.
       rolled = told('deny' in res ? [...struckHere, ...await settleDamage($, dice!.blows.filter(b => !joined.before.includes(b)), false)] : [...struckHere, ...joined.lines, ...await settleDamage($, joined.after, false)])
@@ -3930,10 +4078,10 @@ const drawIo = ($: EngineInterface, agentId: unknown): DrawIO => ({
 })
 
 /** `cite`: the rolls a hosted table's update stands on, when the caller knows better than the dice's own record. */
-function servePatch($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[], tidied: readonly string[] = []): Promise<{ deny: string } | { result: string }> {
-  return worldOp($, () => patchBoard($, input, agentId, cite, tidied))
+function servePatch($: EngineInterface, input: Record<string, unknown>, agentId?: unknown, cite?: readonly string[], tidied: readonly string[] = [], word?: WhoseWord): Promise<{ deny: string } | { result: string }> {
+  return worldOp($, () => patchBoard($, input, agentId, cite, tidied, word))
 }
-async function patchBoard($: EngineInterface, input: Record<string, unknown>, agentId: unknown, cite: readonly string[] | undefined, tidied: readonly string[]): Promise<{ deny: string } | { result: string }> {
+async function patchBoard($: EngineInterface, input: Record<string, unknown>, agentId: unknown, cite: readonly string[] | undefined, tidied: readonly string[], word?: WhoseWord): Promise<{ deny: string } | { result: string }> {
   const world = await getWorld($)
   let clueText = ''
   if (!world || !world.active) {
@@ -4047,12 +4195,17 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   if (marked.missed.length) await setThrown($, list => list.map(t => (marked.missed.some(m => m.label === t.label && m.who === t.who && m.id === t.id) ? { ...t, told: true as const } : t)))
   if (changesBoard(parsed.patch)) await update($, beatRef, s => ({ ...s, patched: true, moved: s.moved || movesBoard(parsed.patch), acted: [...new Set([...(s.acted ?? []), ...(parsed.patch.actions ?? []).map(a => a.id)])] }))
   const h = await getHost($)
+  let whoseText = ''
   if (h && !h.state.ended && hasBody) {
     if (h.state.heldBack?.length) {
       heldBack = [heldBack, `The table turned down the rolls behind an earlier update: ${h.state.heldBack.join('; ')}. Roll again and send only that.`].filter(Boolean).join('\n')
       h.state.heldBack = []
     }
-    h.queuePatch(placed.patch, applied.world.seq, world, cite ?? rollsFor(placed.patch, world, thrown))
+    const arrived = applied.world.entities.filter(e => e.kind === 'hero' && !world.entities.some(o => o.id === e.id && o.kind === 'hero'))
+    const heard = word ? h.hearWhose(wordFor(word, applied.world, arrived), applied.world, arrived.map(e => e.id)) : null
+    whoseText = [h.state.whoseLate, heard?.line].filter(Boolean).join('\n')
+    delete h.state.whoseLate
+    h.queuePatch(placed.patch, applied.world.seq, world, cite ?? rollsFor(placed.patch, world, thrown), heard?.word)
     await saveHost($)
     void flushSoon($)
   } else if (hasBody) mirrorDo(m => m.queuePatch(placed.patch))
@@ -4079,7 +4232,19 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
     if (things) placed.drew = placed.drew.filter(line => !line.includes('a paper card with its name'))
   } catch { /* the board is already saved */ }
   // The order to draw is the first line: under the dice and the board's news a quick Game Master read past it.
-  return { result: `${order ? `${order}\n` : ''}Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${left.length ? `\n${leftLine(left)}` : ''}${heldBack ? `\n${heldBack}` : ''}${card ? `\n${card}` : ''}${leftOut && onlyInLine ? `\n${onlyInLine}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
+  return { result: `${order ? `${order}\n` : ''}Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${left.length ? `\n${leftLine(left)}` : ''}${heldBack ? `\n${heldBack}` : ''}${whoseText ? `\n${whoseText}` : ''}${card ? `\n${card}` : ''}${leftOut && onlyInLine ? `\n${onlyInLine}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
+}
+
+/**
+ * What of a word goes with this change: all of it once every hero it names stands there. Before that only what is said of the heroes
+ * this change brings; the rest waits for the heroes a later part brings, because a swap is only good as a whole.
+ */
+function wordFor(word: WhoseWord, next: TabletopWorld, fresh: readonly TabletopWorld['entities'][number][]): Record<string, unknown> {
+  const among = (list: readonly TabletopWorld['entities'][number][], k: string) => list.some(e => e.kind === 'hero' && (e.id === k || e.name.toLowerCase() === k.toLowerCase()))
+  const keys = Object.keys(word.raw), now = word.more && !keys.every(k => among(next.entities, k)) ? keys.filter(k => among(fresh, k)) : keys
+  const said = Object.fromEntries(now.map(k => [k, word.raw[k]]))
+  for (const k of now) delete word.raw[k]
+  return said
 }
 
 /** loudroll_case: seal / review / notes / accuse. Only "review" (for the GM) ever returns the sealed truth before the case closes. */
@@ -4319,8 +4484,14 @@ export const register: Register = on => {
       // The agent's warm-up turn at /loudroll-table-host (#279) ends once: its "Ready." is not narration, and before any round a
       // failed warm-up is not a stalled round. A round sent while it ran is either folded into this turn (then this answer
       // is its narration, and a failure is that round's) or still queued for the next one.
-      const warmup = gm && gmEnded && gm.warming && (gm.lastRound === 0 || (answered && isWarmupReply(answer)))
-      if (gm && gmEnded && gm.warming) await patchGm($, () => ({ warming: false, opening: false }))
+      // An opening uses no game tool. Without one no round was folded into this turn: that one is still in the agent's line. (Not by counting
+      // its answers: some hand their text back with a tool of its own, SubagentHandback.)
+      const late = !!gm?.opening && gm.lastRound > 0 && answered && !isWarmupReply(answer) && !last && !gm.played
+      const warmup = gm && gmEnded && gm.warming && (gm.lastRound === 0 || late || (answered && isWarmupReply(answer)))
+      // Asked for the opening by a message, its "Ready." from before is not the answer to that.
+      const notYet = !!warmup && !!gm.asked && gm.lastRound === 0 && (!answered || isWarmupReply(answer))
+      if (gm && gmEnded && gm.warming) await patchGm($, () => (notYet ? { asked: false } : { warming: false, opening: false, asked: false }))
+      if (warmup && late) { const round = gm.lastRound; $.clock.after(LATE_TURN_MS, () => { void stallIfSilent($, round, turnKey(e)) }) }
       // The story went out at a draw call and nothing came after it: the round has its answer. A round that was folded into this
       // turn and got no telling stays open: it falls through to the lines below, which say the agent stopped.
       const told = last && !answer && gm && h && !h.state.ended && (last.round === 0 || last.round === gm.lastRound) ? last : null
@@ -4337,9 +4508,7 @@ export const register: Register = on => {
         if (told.round > 0 && (gmEnded || gm.mode === 'main')) await handAnswered(handIo($), h, { round: told.round, prompt: told.prompt, told: before.map(t => t.text).join('\n\n') })
       } else if (warmup) {
         // The warm-up's own reply (or its failure): nothing for the players, nothing to retry. Unless it was asked for the opening.
-        if (gm.opening && h && !h.state.ended && (!h.state.told || last) && !leaksReport && answered && !isWarmupReply(answer)) {
-          if (await postNarration($, answer, `opening${drew?.told.length || ''}`)) { h.state.told = true; await saveHost($) }
-        }
+        if (gm.opening && h && !notYet) await tellOpening($, h, !leaksReport && answered && !isWarmupReply(answer) ? answer : '', `opening${drew?.told.length || ''}`, !!last)
       } else if (queued !== null) {
         // Its own turn answers it.
       } else if (gm && h && !h.state.ended && gmEnded && (leaksReport || !(answered && answer.trim()))) {
@@ -4372,6 +4541,13 @@ export const register: Register = on => {
       const kind = storyTurn
       storyTurn = null
       if (kind && answered) { try { await noteStory($, answer, kind) } catch { /* friends get the Game Master's opening instead */ } }
+      // Stopped, or no story in it: nobody else tells the friends anything, so the Game Master is asked, at the next tick.
+      const h = kind ? await getHost($) : null
+      if (h?.state.storyComing) {
+        delete h.state.storyComing
+        if (h.awaitsStory && !h.state.owedStory) h.state.askStory ??= []
+        await saveHost($)
+      }
     }
     if (!e.agentId && answered) mirrorDo(m => m.queueNarration(stripMetaNotes(answer))) // solo: the browser view's captions
     if (!e.agentId) mirrorDo(m => m.turnEnd()) // what the turn did goes to the browser now, as one push
@@ -4453,7 +4629,7 @@ export const register: Register = on => {
 
   // A main turn that moves the board or throws dice is telling the story (./story), whatever prompted it.
   const telling = (e: object) => { if (!(e as { agentId?: string }).agentId) storyTurn ??= 'more' }
-  on('tool.call', { tool: TOOL_WORLD }, async ($, e) => guarded($, 'tool.call loudroll_world', () => { telling(e); return serveWorld($, stripReserved(e as Record<string, unknown>), (e as { agentId?: unknown }).agentId) }))
+  on('tool.call', { tool: TOOL_WORLD }, async ($, e) => guarded($, 'tool.call loudroll_world', async () => { telling(e); await plays($, e); return serveWorld($, stripReserved(e as Record<string, unknown>), (e as { agentId?: unknown }).agentId) }))
 
   // The story of a draw call (#750) is read as it streams, and at a hosted table sent the moment it is whole. When a roll or a
   // board change was called before it in the same answer, it waits for the next answer, which starts when those are done; a
@@ -4489,7 +4665,7 @@ export const register: Register = on => {
   // A RegExp matcher, like loudroll_case. A drawing is not the story moving: no turn, beat or clock counts it.
   on('tool.call', { tool: new RegExp(`^${DRAW_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_draw', async () => { const w = await getWorld($); owedArt.tried((e as { things?: unknown }).things, id => (w ? propMeant(w, id) : undefined)); return serveDraw(drawIo($, (e as { agentId?: unknown }).agentId), stripReserved(e as unknown as Record<string, unknown>)) }))
 
-  on('tool.call', { tool: TOOL_ROLL }, async ($, e) => guarded($, 'tool.call loudroll_roll', () => { telling(e); return serveRoll($, stripReserved(e as Record<string, unknown>)) }))
+  on('tool.call', { tool: TOOL_ROLL }, async ($, e) => guarded($, 'tool.call loudroll_roll', async () => { telling(e); await plays($, e); return serveRoll($, stripReserved(e as Record<string, unknown>)) }))
 
   on('tool.call', { tool: new RegExp(`^${CHARACTER_TOOL}$`) }, async ($, e) => guarded($, 'tool.call loudroll_character', () => serveCharacter(characterStore($), stripReserved(e as unknown as Record<string, unknown>))))
 

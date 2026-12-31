@@ -103,6 +103,11 @@ Play your hero: opens your own hero in your browser, already seated, with no nam
 Use it after `/loudroll-table-host`, and again if you closed the page or want to move to another device. The link works once, for 10 minutes, and is only for you. If no browser can be opened from where you are, it is in the pane and copied. Until you use it, Claude plays your hero. A name picks the hero of that name; you only need one when you have no hero yet, your hero was never named, a friend already has that name, or the one offered is not yours. `off` gives your hero back to the Game Master: your page says so, the name is free, nobody is removed or banned, and the command without `off` brings you back. Friends are kept off your hero's name once you have played it, or when it is named like your saved character; a hero only guessed to be yours is held for nobody. The first time, your page asks you to tick that you are 18 or older, as your friends do. If a table was handed to you, you keep the seat you already had and are not offered a second hero.
 Example: `/loudroll-table-hero`
 
+### `/loudroll-table-whose <hero> = <player>`
+Puts it right when a friend has somebody else's hero. If that friend already had a hero, the two change places. Everybody's screen shows it at once, and it stays that way.
+Use it when somebody says "that is not my hero". Normally Claude says whose a hero is when it brings it in. In the Claude app, just say it: "the wizard is Ana's".
+Example: `/loudroll-table-whose Mira = Ana`
+
 ### `/loudroll-table-admit <name>`
 Lets a waiting player join your table. A name, a unique start of a name, or a seat number works.
 Use it when someone opens your link and asks to join.
