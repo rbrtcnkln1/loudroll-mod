@@ -50,9 +50,11 @@ Type each command where you type to Claude, then press Enter.
 
 That is all. After each turn Claude tells what happened and the next turn opens by itself.
 
+Every friend has their own hero on the picture from the start, with their name beside it.
+
 **Secret moves.** A friend can send a move only for the Game Master. The others read only that the move is in, and Claude answers that friend alone. You can come across such a move in your Claude Code window, so do not read it out.
 
-**To finish**, type `/loudroll-end`. It saves the game and every friend sees the end screen.
+**To finish**, type `/loudroll-end`. Claude closes the story in two or three sentences, the game is saved, and every friend sees how it ended: a last picture of the heroes, what became of it in one large line, and a story card to keep.
 
 ## If something sticks
 
@@ -61,10 +63,11 @@ That is all. After each turn Claude tells what happened and the next turn opens 
 - **Lost the link:** `/loudroll-table-invite` copies it again.
 - **You closed your own hero's page:** type `/loudroll-table-hero` again.
 - **It offered you a friend's hero:** type `/loudroll-table-hero off`, then `/loudroll-table-hero` and your own hero's name.
+- **A hero belongs to somebody else:** type `/loudroll-table-whose`, the hero and the player, for example `/loudroll-table-whose Mira = Ana`. If Ana has another hero, the two change places.
 - **Your hero's page says to open Claude Code first:** Claude Code was closed or your computer slept. Open it and the game carries on.
 - **A friend looks stuck:** they reload the page. The player keeps their place.
 - **The story is not moving:** type `/loudroll-table-retry`. Keep Claude Code open and your computer awake.
-- **Someone is slow:** the turn plays without them after 2 minutes. If nobody has moved by then, it waits for the first move, and that move gives the others a little longer (45 seconds to 2 minutes), so they can finish reading. `/loudroll-table-round` plays the turn now.
+- **Someone is slow:** the turn plays without them after 2 minutes. If nobody has moved by then, it waits for the first move, and that move gives the others a little longer (45 seconds to 2 minutes), so they can finish reading. A friend who is still reading when the time runs out gets 45 more seconds, once a turn. `/loudroll-table-round` plays the turn now.
 - **Someone pressed the red Pause button:** the game is paused. Talk it through, then type `/loudroll-table-unpause`.
 - **A creature or a thing shows as a card with its name:** the game has no picture for it. Claude, which is an AI, usually draws one in its place, some seconds after the story. If the drawing fails, the card stays and the game goes on. More about it: [What Claude draws](https://loudroll.com/guides/what-claude-draws).
 - **You want a drawing gone:** type `/loudroll-table-undraw` and its name, for example `/loudroll-table-undraw toad` or `/loudroll-table-undraw toll house`. It goes from every screen at once, also while the game is paused. It keeps its name card and is not drawn again.

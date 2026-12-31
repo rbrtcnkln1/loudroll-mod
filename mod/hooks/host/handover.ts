@@ -193,7 +193,7 @@ TONE AND LIMITS: the voice and pace of your narration (told as "Gronk opens it" 
 If you were given notes yourself, carry over everything in them that still holds. Write only what is true in this game: a fact you leave out is lost, and one you make up will be believed.`
 
 /** Words that address the reader, outside what characters say aloud and the closing question. */
-const youWords = (told: string): number => (told.replace(/["\u201c][^"\u201d]*["\u201d]/g, '').replace(/What do you do\?/gi, '').match(/\byou(?:r|rs|rself|rselves)?\b/gi) ?? []).length
+const youWords = (told: string): number => (told.replace(/["\u201c][^"\u201d]*["\u201d]/g, '').replace(/What do you (?:all )?do\?/gi, '').match(/\byou(?:r|rs|rself|rselves)?\b/gi) ?? []).length
 
 /**
  * How this table has been told so far, as an order. A round only asks to address the heroes by name, which reads both ways:

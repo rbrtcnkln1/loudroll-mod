@@ -34,10 +34,13 @@ import {
 import { GAME_PACK_IDS, MODE_PACKS, PackLoadError, builtinPack, growthBlock, loadPackText, packHudDecl, resolveDefine, sleepTurnsOf, storyPrompt, styleIdOf, titlesOf } from './vendor.js'
 import { buildRecap, recapLines, recapRoll } from './vendor.js'
 import { bagArt, boardCards, cardNote, drawCounter, drawNote, stripWorldThings, toDraw, undraw, undrawnBag, propMeant, keepsCards, stripInlineDrawings, stripWorldDrawings } from './vendor.js'
-import { applicable, claims, figureOf, foldPatches, leftLine, markStrikes, mendJson, mendRaw, readable, rollsFor, splitClaims, verdict, type Left } from './vendor.js'
+import { applicable, claims, figureOf, foldPatches, leftLine, markStrikes, mendJson, mendRaw, readable, rollsFor, splitClaims, type Left } from './vendor.js'
 import type { Thrown } from './vendor.js'
+import { isBlowLabel, settlePane, stakeAsk } from './vendor.js'
 import { WHOSE_HELP, takeWhose } from './vendor.js'
-import { DEFAULT_TABLE_RATING, ratingFloorLine, stripRoundHeader } from './vendor.js'
+import { DEFAULT_TABLE_RATING, ENDING_WAIT_MS, ratingFloorLine, stripRoundHeader } from './vendor.js'
+import type { Ending } from './vendor.js'
+import { otherHero, readWhose, remember, twinLine, untwin } from './vendor.js'
 import type { Feedback, LoadedPack, RecapRoll } from './vendor.js'
 import { campaignPrompt, campaignTableSettings, campaignWorld, helpLine, lookOf, nextProgress, pictureCampaign, startProgress, stepStates, validateCampaign } from './vendor.js'
 import type { BuildLook, BuildProgress, Campaign } from './vendor.js'
@@ -101,6 +104,7 @@ import { handAnswered, handNotice, handTick, handTurn, handWake, startNextGm } f
 import type { HandIo } from './host/handrun'
 import { DM_AGENT_TYPE, GAME_TOOLS, gmTools, LOCKED_REASON, REPORT_REFUSED, lockdownDecision } from './host/lockdown'
 import { looksLikeHostReport } from './host/report'
+import { ENDING_TOKENS, askEnding } from './host/ending'
 import { HERO_COMMAND, HERO_OFFER, heroCommand, hostHeroOf, hostSeatOf, reservedHeroOf, type HeroIo, type KeptHero } from './host/ownhero'
 import {
   changesBoard, createObserver, detectBlank, detectEntities, detectHud, detectHudOverflow, detectLamplightPatch, detectLamplightRoll, detectLayout, detectSilentMove, detectSilentTurn, detectStuck, detectTruncation, detectTurnCount,
@@ -164,6 +168,17 @@ const TOOL_WORLD = 'mcp__loudroll__loudroll_world'
 const TOOL_LOOK = 'mcp__loudroll__loudroll_look'
 /** An attack roll's damage (#569): rolled only on a hit (needs dc); `to` (entity id or name) loses the hp for you. */
 const DAMAGE_SCHEMA = { type: 'object', description: 'Rolled only if the attack hits (needs dc); to = who loses the hp, applied for you: {die, modifier?, to?}.', properties: { die: { type: 'integer', enum: [4, 6, 8, 10, 12, 20, 100] }, modifier: { type: 'integer' }, to: { type: 'string' } } }
+/** What every roll says before it falls (#780): the table reads it with the dice. Required, because an optional field is left out just when it matters. */
+const STAKE_SCHEMA = {
+  label: { type: 'string', description: 'What is tried: "Gronk sneaks past the guard". All read it before the die lands. Up to 40 characters.' },
+  dc: { type: 'integer', description: 'The total it takes: 8 easy, 12 ordinary, 16 hard.' },
+  win: { type: 'string', description: 'All read this the moment it works, up to 40 characters: "Gronk slips past the guard".' },
+  lose: { type: 'string', description: 'Or this when it fails: "The guard hears Gronk". Never what stays unnoticed (a trap, a lie): "Gronk finds nothing".' },
+  against: { type: 'string', description: 'Whoever listens, watches or resists this very roll: "Guard +2". Both roll and the higher wins, instead of dc.' },
+}
+const ALSO_HELP = 'Rolls for what foes and NPCs do themselves in the same beat (a swing, a spell). Not for one who only listens, watches or resists the first roll: name them in against.'
+const STAKE_NEEDED = ['label', 'dc', 'win', 'lose']
+const ALSO_ITEM = { type: 'object', properties: { who: { type: 'string' }, die: { type: 'integer' }, modifier: { type: 'integer' }, label: { type: 'string' }, mode: { type: 'string' }, dc: { type: 'integer' }, win: { type: 'string' }, lose: { type: 'string' }, damage: { type: 'object' } }, required: ['who', ...STAKE_NEEDED] }
 const TOOL_ROLL = 'mcp__loudroll__loudroll_roll'
 const TOOL_CASE = 'mcp__loudroll__loudroll_case'
 const PANE_SCALE = 4
@@ -1141,9 +1156,9 @@ async function spawnGm($: EngineInterface, description: string, prompt: string):
 /** The GM agent's first, tool-free turn at /loudroll-table-host; its "Ready." is not narration (see turn.complete). */
 const GM_WARMUP = '[Loudroll table open] Players are joining; each round will arrive as a message with their actions. Do not narrate yet and call no tools now: reply with exactly "Ready."'
 /** The same first turn when friends have been told nothing: its reply is what they read before their first move. */
-const GM_OPENING = '[Loudroll table open] Players are joining. Nobody has told them the story yet: reply with the opening they will read before their first move, 2 to 4 sentences that set the scene on the board, ending with "What do you do?". The story only, with no note to the host. Call no tools now.'
+const GM_OPENING = '[Loudroll table open] Players are joining. Nobody has told them the story yet: reply with the opening they will read before their first move, 2 to 4 sentences that set the scene on the board, one of them saying what they are here to do. The last question goes to everybody who reads this, never to one hero alone: end with "What do you all do?". The story only, with no note to the host. Call no tools now.'
 /** The same when the host's chat has begun the story: that text talks to the host (which hero, which command), so the friends get it told afresh. */
-const GM_RETELL = `[Loudroll table open] Friends are joining, and they have read nothing yet. Below is the story so far, as it was told to the host alone. Reply with what the friends read before their first move: 2 to 4 sentences for people who have heard nothing, with the same facts and names and nothing new. Say who somebody is before you call them "he" or "she"; a "you" in it is the host's hero, so use that hero's name; if that hero has no name yet (the board calls them "You"), leave them out. The friends have their heroes already: never ask who they are or who they will be, and nothing about choosing or making a hero. No commands, no hit points or other game numbers, no note to the host. End with "What do you do?". Call no tools now.`
+const GM_RETELL = `[Loudroll table open] Friends are joining, and they have read nothing yet. Below is the story so far, as it was told to the host alone. Reply with what the friends read before their first move: 2 to 4 sentences for people who have heard nothing, with the same facts and names and nothing new. Say who somebody is before you call them "he" or "she"; a "you" in it is the host's hero, so use that hero's name; if that hero has no name yet (the board calls them "You"), leave them out. The friends have their heroes already: never ask who they are or who they will be, and nothing about choosing or making a hero. No commands, no hit points or other game numbers, no note to the host. The last question goes to everybody who reads this, never to one hero alone: end with "What do you all do?". Call no tools now.`
 const retell = (told: readonly string[]) => `${GM_RETELL}\n${storyBlock(told)}`
 const isWarmupReply = (text: string) => text.trim().length <= 40 && /^\W*ready\b/i.test(text.trim())
 
@@ -1344,6 +1359,29 @@ async function postNarration($: EngineInterface, text: string, key: string, wait
   if (wait) await flushSoon($)
   else void flushSoon($)
   return story
+}
+
+/** How long an evening's last words wait for a round that is being told: they follow from it. */
+const TELLING_WAIT_MS = 5_000
+/** The last words of a hosted evening and its one line (0.29.0, ./host/ending.ts). A case has an end of its own. */
+async function lastWords($: EngineInterface, h: Host, w: TabletopWorld): Promise<Ending> {
+  try {
+    if (h.state.mystery || isMystery(w)) return {}
+    for (let ms = 0; ms < TELLING_WAIT_MS; ms += 500) {
+      const gm = await getGm($)
+      if (gm.mode !== 'agent' || !gm.retry || gm.stalled || h.state.paused) break
+      await $.clock.sleep(500)
+    }
+    $.ui.toast('Loudroll: Claude is writing how it ends. A few seconds.')
+    await flushSoon($) // the last story first
+    const model = (await callerModel($, (await getGm($)).agentId)) || 'sonnet'
+    return await askEnding({
+      table: () => h.client.snapshot(),
+      complete: async (system, prompt) => $.model.complete({ model, system, prompt, effort: 'low', maxTokens: ENDING_TOKENS, timeoutMs: ENDING_WAIT_MS }),
+      sleep: ms => $.clock.sleep(ms),
+      clean: text => stripRoundHeader(stripMechanics(stripStaging(stripMetaNotes(text)))),
+    }, w, { calm: isBedtime(w) || isIsland(w), asleep: isBedtime(w) && w.bedtime.goodnight })
+  } catch { return {} } // the game ends all the same
 }
 
 async function stopHosting($: EngineInterface): Promise<void> {
@@ -2048,7 +2086,7 @@ const WORLD_SCHEMA = {
       },
     },
     go: { type: 'string', description: 'north|east|south|west|a place met before' },
-    roll: { type: 'object', description: 'Roll first, in this call (as loudroll_roll). With dc, pass (or fail, optional) is the patch for total >= dc (or below) and lands after the main one: hp changes and hits go there.', properties: { dc: { type: 'integer' }, damage: DAMAGE_SCHEMA, pass: { type: 'object' }, fail: { type: 'object' }, die: { type: 'integer', enum: [4, 6, 8, 10, 12, 20, 100] }, modifier: { type: 'integer' }, label: { type: 'string' }, mode: { type: 'string', enum: ['normal', 'advantage', 'disadvantage'] }, who: { type: 'string' }, also: { type: 'array', maxItems: 4, items: { type: 'object' } } } },
+    roll: { type: 'object', description: 'Roll first, in this call (as loudroll_roll). pass (or fail, optional) is the patch for when it works (or fails) and lands after the main one: hp changes and hits go there.', properties: { ...STAKE_SCHEMA, damage: DAMAGE_SCHEMA, pass: { type: 'object' }, fail: { type: 'object' }, die: { type: 'integer', enum: [4, 6, 8, 10, 12, 20, 100] }, modifier: { type: 'integer' }, mode: { type: 'string', enum: ['normal', 'advantage', 'disadvantage'] }, who: { type: 'string' }, also: { type: 'array', maxItems: 4, description: ALSO_HELP, items: ALSO_ITEM } }, required: STAKE_NEEDED },
     patches: { type: 'array', description: 'Up to 3 more patches, applied in order after this one.', items: { type: 'object' } },
     define: {
       type: 'object',
@@ -2184,12 +2222,13 @@ async function registerTools($: EngineInterface) {
         ...(profile === 'core' || profile === 'full'
           ? {
               who: { type: 'string', description: 'Who rolls, by name (hero, foe or NPC); may be left out for a solo hero.' },
-              dc: { type: 'integer', description: 'With damage: the total the attack needs to hit.' },
+              ...STAKE_SCHEMA,
               damage: DAMAGE_SCHEMA,
-              also: { type: 'array', maxItems: 4, description: 'Foe/NPC rolls for the same beat: {who, die?, modifier?, label?, mode?, dc?, damage?}.', items: { type: 'object' } },
+              also: { type: 'array', maxItems: 4, description: ALSO_HELP, items: ALSO_ITEM },
             }
           : {}),
       },
+      ...(profile === 'core' || profile === 'full' ? { required: STAKE_NEEDED } : {}),
     },
   })
   // Where drawing is on, the Game Master may draw what it invents (#688); elsewhere the tool is not there at all.
@@ -3658,7 +3697,11 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     if (!world) return { text: 'No campaign is running.' }
     const hosted = await getHost($)
     const recap = await recapText($, world) // before hosting stops: it names the table's players (#642)
-    if (hosted) { if (!hosted.state.ended) await hosted.endSession(); await stopHosting($) } // friends get the end screen, not a table that just goes quiet
+    let how = ''
+    if (hosted) {
+      if (!hosted.state.ended) { const words = await lastWords($, hosted, world); await hosted.endSession(words); how = words.line ?? '' }
+      await stopHosting($)
+    } // friends get the end screen, not a table that just goes quiet
     // The game ended: the browser table goes with it, unless a browser is watching, which goes back to the library (#544).
     if (!mirror?.watching()) await mirrorClose($)
     await worldOp($, async () => setWorld($, { ...((await getWorld($)) ?? world), active: false }))
@@ -3667,7 +3710,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     await clearBuild($)
     soundStop()
     await openPane($, true)
-    return { text: `${recap ? `${recap}\n\n` : ''}"${world.title}" left and saved (each game keeps its own save). /loudroll-resume ${(await homeSaves($)).find(e => e.title === world.title)?.id ?? ''} brings it back; /loudroll-resume alone picks the last one. The pane is now the Loudroll start screen: every saved game, games to start and the key commands.`, context: ['The Loudroll campaign was paused with /loudroll-end; stop acting as Game Master.'] }
+    return { text: `${how ? `${how}\n\n` : ''}${recap ? `${recap}\n\n` : ''}"${world.title}" left and saved (each game keeps its own save). /loudroll-resume ${(await homeSaves($)).find(e => e.title === world.title)?.id ?? ''} brings it back; /loudroll-resume alone picks the last one. The pane is now the Loudroll start screen: every saved game, games to start and the key commands.`, context: ['The Loudroll campaign was paused with /loudroll-end; stop acting as Game Master.'] }
   }
   if (word === 'observe') return observeCommand($, rest, world)
   if (word === 'lean') return leanCommand($, rest.join(' '))
@@ -3879,7 +3922,6 @@ async function worldCall($: EngineInterface, input: Record<string, unknown>, age
   }
   let undecided = ''
   let dice: Throws | undefined
-  let needed = ''
   let branched: Record<string, unknown> | undefined
   if (roll !== undefined) {
     if (typeof roll !== 'object' || roll === null || Array.isArray(roll)) return { deny: 'roll must be an object like {"die": 20, "modifier": 2, "label": "Pip picks the lock"}' }
@@ -3889,12 +3931,12 @@ async function worldCall($: EngineInterface, input: Record<string, unknown>, age
     if ('deny' in r) return r
     dice = r
     // With a dc, the patch that matches the result lands after the main one (the model cannot know the number when it writes the call).
-    const total = r.rolls[0]?.total // the main roll is first; `also` rolls are the foes' and never decide the outcome (#550)
-    const branch = typeof rawDc === 'number' && typeof total === 'number' ? (total >= rawDc ? passPatch : failPatch) : undefined
+    const total = r.rolls[0]?.total
+    const won = r.rolls[0]?.stake?.won ?? (typeof rawDc === 'number' && typeof total === 'number' ? total >= rawDc : undefined) // the main roll is first; `also` rolls are the foes' and never decide the outcome (#550)
+    const branch = won === undefined ? undefined : won ? passPatch : failPatch
     branched = plainOf(branch)
-    const side = typeof rawDc !== 'number' ? (['pass', 'fail'] as const).find(k => given[k] !== undefined) : typeof total === 'number' ? (total >= rawDc ? 'pass' : 'fail') : undefined
-    if (side && !branched && given[side] !== undefined) undecided = typeof rawDc !== 'number' ? 'NOT done: "pass" and "fail": the roll had no dc. The roll stands: send what it decides now, without a roll.' : `NOT done: "${side}" could not be read. The roll stands: send that part again, without a roll.`
-    if (typeof rawDc === 'number' && typeof total === 'number') needed = ` Needed ${rawDc}: ${total >= rawDc ? 'success' : 'failure'}.`
+    const side = won === undefined ? (['pass', 'fail'] as const).find(k => given[k] !== undefined) : won ? 'pass' : 'fail'
+    if (side && !branched && given[side] !== undefined) undecided = won === undefined ? 'NOT done: "pass" and "fail": the roll had no dc. The roll stands: send what it decides now, without a roll.' : `NOT done: "${side}" could not be read. The roll stands: send that part again, without a roll.`
   }
   const extra = Array.isArray(patches) ? patches.slice(0, MAX_EXTRA_PATCHES) : []
   const badList = patches !== undefined && !Array.isArray(patches)
@@ -3921,7 +3963,7 @@ async function worldCall($: EngineInterface, input: Record<string, unknown>, age
   // The damage the dice did goes out in the first update, with the blow that did it.
   const bare = beats.length === 0 || (beats.length === 1 && isPlain(beats[0]) && Object.keys(beats[0]).length === 0)
   const joined = world && dice?.blows.length && !bare && isPlain(beats[0]) ? withDamage(beats[0] as TabletopPatch, world, dice.blows) : null
-  const told = (lines: string[]) => (dice ? `${dice.text}${lines.length ? `\n${lines.join('\n')}` : ''}${needed}${dice.tidied}` : '')
+  const told = (lines: string[]) => (dice ? `${dice.text}${lines.length ? `\n${lines.join('\n')}` : ''}${dice.tidied}` : '')
   let rolled = ''
   if (dice && !joined) rolled = told(await settleDamage($, dice.blows, bare))
   const struckHere = joined?.before.length ? await settleDamage($, joined.before, false) : []
@@ -4117,6 +4159,17 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
     return { deny: `Patch rejected, nothing changed:\n- ${parsed.errors.join('\n- ')}\nCurrent world (fix it from this, one resend):\n${summarize(world)}` }
   }
   if (isIsland(world)) parsed.patch = mapResidentRefs(world, parsed.patch) // "Marguerite Quill" or "salt" is the resident already on the board, never a second body (#431)
+  // Nobody else stands on the table twice either (world twins.ts). Before anything reads who is who; the friends get the same patch.
+  const table = hosting && !hosting.state.ended ? hosting : undefined
+  const twin = untwin(world, parsed.patch, {
+    apart: (id, { name, there }) => {
+      if (!table) return false
+      const seat = word && readWhose(word.raw, table.whoseSeats, world.entities.filter(e => e.kind === 'hero')).said[id]
+      return otherHero(name, table.whoseSeats, there?.id, { said: seat, hostHero: table.hostHero?.() || null })
+    },
+  })
+  parsed.patch = twin.patch
+  if (word) for (const [from, to] of Object.entries({ ...world.aka, ...twin.aka })) if (Object.hasOwn(word.raw, from)) { word.raw[to] = word.raw[from]; delete word.raw[from] }
   // A murder-mystery clue is checked against the sealed case after the rest of the patch (so a scene change and a find can share one patch).
   const clues = parsed.patch.clue
   if (clues && !isMystery(world)) return { deny: 'Patch rejected, nothing changed:\n- clue is only for murder-mystery campaigns' }
@@ -4191,6 +4244,7 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
       }
     } catch { /* the patch still lands */ }
   }
+  next = remember(next, twin.aka)
   await setWorld($, next)
   if (marked.missed.length) await setThrown($, list => list.map(t => (marked.missed.some(m => m.label === t.label && m.who === t.who && m.id === t.id) ? { ...t, told: true as const } : t)))
   if (changesBoard(parsed.patch)) await update($, beatRef, s => ({ ...s, patched: true, moved: s.moved || movesBoard(parsed.patch), acted: [...new Set([...(s.acted ?? []), ...(parsed.patch.actions ?? []).map(a => a.id)])] }))
@@ -4216,6 +4270,7 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   if (shown.length) void obsReport($, world, [{ kind: 'observer', severity: 'info', detail: shown.join('; ').slice(0, 300) }])
   const receipt = placeReceipt(shown)
   // #312: the chat prints this answer to the player, so it is one short line unless the board said something the Game Master needs.
+  const twinned = twinLine(twin)
   const brief = summarizeChange(world, next, { brief: true })
   // A creature we cannot draw shows as its name (#688): the Game Master is told once, and the story goes on.
   let card: string | undefined, order: string | undefined
@@ -4232,7 +4287,7 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
     if (things) placed.drew = placed.drew.filter(line => !line.includes('a paper card with its name'))
   } catch { /* the board is already saved */ }
   // The order to draw is the first line: under the dice and the board's news a quick Game Master read past it.
-  return { result: `${order ? `${order}\n` : ''}Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${left.length ? `\n${leftLine(left)}` : ''}${heldBack ? `\n${heldBack}` : ''}${whoseText ? `\n${whoseText}` : ''}${card ? `\n${card}` : ''}${leftOut && onlyInLine ? `\n${onlyInLine}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
+  return { result: `${order ? `${order}\n` : ''}Applied patch #${next.seq}.${placed.drew.length ? `\n${placed.drew.join('\n')}` : ''}${placed.notes.length ? `\nAdjusted so no one shares a tile: ${placed.notes.join('; ')}.` : ''}${receipt ? `\n${receipt}` : ''}${twinned ? `\n${twinned}` : ''}${left.length ? `\n${leftLine(left)}` : ''}${heldBack ? `\n${heldBack}` : ''}${whoseText ? `\n${whoseText}` : ''}${card ? `\n${card}` : ''}${leftOut && onlyInLine ? `\n${onlyInLine}` : ''}${brief ? `\n${brief}` : ''}${mys}` }
 }
 
 /**
@@ -4311,14 +4366,17 @@ async function throwDice($: EngineInterface, input: Record<string, unknown>): Pr
   const rolls: TabletopRoll[] = []
   const throwOne = async (input1: Parameters<typeof rollDice>[0]): Promise<TabletopRoll> => {
     const n = (rolls.length ? rolls[rolls.length - 1]!.n : (world.roll?.n ?? 0)) + 1
-    const named = { ...input1, label: rollLabel(input1.who, input1.label) }
+    const stake = stakeAsk(input1)
+    const named = { ...input1, label: rollLabel(input1.who, input1.label), ...(stake ? { stake } : {}) }
     // Hosting: the relay rolls (its crypto dice, labelled "relay" to every player) and the pane shows its faces.
     // Only when the relay cannot be reached do the host's local dice stand in; those are labelled "host".
     // A slow relay must not stall the model's tool result: after ROLL_RELAY_TIMEOUT_MS the local dice stand in, and a late relay answer is dropped.
     let late = false
     const viaRelay = h && !h.state.ended ? await Promise.race([h.rollOnRelay(named, n, () => late), $.clock.sleep(ROLL_RELAY_TIMEOUT_MS).then(() => { late = true; return null })]) : null
     // The relay's answer does not say who rolled: keep it, or the host's recap cannot credit the right one.
-    const roll = viaRelay ? { ...viaRelay, ...(input1.who ? { who: input1.who } : {}) } : rollDice(input1, n)
+    // An older relay throws the die and says nothing of what it was for: the same rule decides here, and its pages show the roll as before.
+    const base: TabletopRoll = viaRelay ? { ...viaRelay, ...(input1.who ? { who: input1.who } : {}) } : rollDice(input1, n)
+    const roll = base.stake ? base : settlePane(base, input1)
     if (h && !h.state.ended && !viaRelay) h.queueRoll(roll) // offline fallback: players still watch it land, marked as the host's dice
     else if (!h) mirrorDo(m => m.queueRoll(roll)) // solo: the browser view shows the throw
     rolls.push(roll)
@@ -4331,9 +4389,10 @@ async function throwDice($: EngineInterface, input: Record<string, unknown>): Pr
   const thrown: Thrown[] = []
   const lastId = () => (h && !h.state.ended ? h.state.unusedRolls.at(-1) : undefined)
   for (const input1 of rollsOf(parsed.input)) {
-    const { damage, dc, ...atk } = input1
-    const roll = await throwOne(atk)
-    const hit = verdict(roll, dc, { damage: !!damage, label: atk.label })
+    const { damage, ...atk } = input1
+    const roll = await throwOne(atk), dc = roll.stake ? roll.stake.need ?? roll.stake.against?.total : undefined
+    // One decision for everything: the word on the page, the blow on the board, the damage.
+    const hit = roll.stake && (damage || isBlowLabel(atk.label)) ? roll.stake.won : undefined
     const id = lastId()
     const t: Thrown = { label: atk.label, ...(atk.who ? { who: atk.who } : {}), ...(damage?.to ? { to: damage.to } : {}), ...(hit !== undefined ? { hit } : {}), ...(id ? { id } : {}) }
     thrown.push(t)

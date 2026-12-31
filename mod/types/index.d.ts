@@ -151,6 +151,8 @@ export type TabletopMove = {
   path?: TabletopMotionPath
   /** An entity id, or a tile [x, y]. */
   to?: string | [number, number]
+  /** Where somebody this same patch brings in comes from: their entity's x, y is where they end up (`walkIn`). Only a picture; it moves nobody. */
+  from?: [number, number]
   /** Move away from `to` (or from the action's target). */
   away?: boolean
   anchor?: TabletopMotionAnchor
@@ -168,7 +170,7 @@ export type TabletopMove = {
 }
 /** What a patch may carry for `move`: the same fields, but a word may be any short word (an unknown one degrades with a note). */
 export type TabletopMoveInput = {
-  [K in keyof TabletopMove]?: K extends 'to' | 'away' | 'height' | 'loops' ? TabletopMove[K] : string
+  [K in keyof TabletopMove]?: K extends 'to' | 'from' | 'away' | 'height' | 'loops' ? TabletopMove[K] : string
 }
 /** An action word: any short lowercase word. A known verb plays as itself; another resolves to the nearest preset with a note. */
 export type TabletopActionWord = TabletopAction | (string & {})
@@ -306,6 +308,18 @@ export type TabletopEvent =
   | { n: number; type: 'say'; id: string; text: string }
   | { n: number; type: 'fx'; kind: TabletopFxKind; id?: string; x?: number; y?: number; count?: number }
 
+/** Whoever works against a roll, with their own fair throw. */
+export type TabletopAgainst = { who: string; expr: string; rolls: number[]; kept: number[]; modifier: number; total: number }
+/** What a roll was about and what came of it (#780, stake.ts). */
+export type TabletopStake = {
+  /** The total it takes. */
+  need?: number
+  /** Or whoever works against it, with their own fair throw. */
+  against?: TabletopAgainst
+  won: boolean
+  /** How the Game Master said, before the throw, that this end reads. The other end is never sent. */
+  said?: string
+}
 /** The most recent fair roll (made by the loudroll_roll tool); `n` counts rolls so the pane animates each once. */
 export type TabletopRoll = {
   n: number
@@ -319,6 +333,8 @@ export type TabletopRoll = {
   total: number
   /** Includes who rolled when the roll was named ("Goblin: swings at Bobi"). */
   label: string
+  /** What it took and what came of it (stake.ts). */
+  stake?: TabletopStake
   /** Who rolled, when it was not the player's hero (a foe or an NPC). */
   who?: string
 }
@@ -342,6 +358,8 @@ export type TabletopWorld = {
   mode?: TabletopMode
   /** Drawings (#688) by content id, each stored once; entities carry only the id. Capped, oldest unworn dropped first. */
   drawings?: Record<string, TabletopDrawing>
+  /** Other ids the Game Master has used for a figure on the board (twins.ts): the id -> the figure's own. */
+  aka?: Record<string, string>
   /** Things drawn before they appear: entity id -> drawing id, worn as soon as an entity with that id is placed. */
   drawnAhead?: Record<string, string>
   /** The name (lower case) each thing had while it wore its drawing, so an id used again for someone else does not take it. */

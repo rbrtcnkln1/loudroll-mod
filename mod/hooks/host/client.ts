@@ -4,7 +4,7 @@
 // Authorization header; it is never put in a URL.
 
 import type { TabletopWorld } from '../../types'
-import type { Said, WhoseAnswer } from '../vendor.js'
+import type { Ending, Said, Stake, StakeAsk, WhoseAnswer } from '../vendor.js'
 
 export const PROTO = '1'
 
@@ -15,7 +15,7 @@ export type Seat = { /** How this pair came about, and what the hero is called: 
 export type RelayAction = { id: number; seat: number; name: string; roundId: number; text: string; ts: number; /** Sent "Only for the Game Master" (0.26.0). */ private?: true }
 export type RelayRound = { id: number; open: boolean; openedAt: number; deadline: number | null; autoResolve?: boolean; autoResolved?: boolean }
 /** A roll made by the host's own fair dice, logged on the relay so players see it and patches can cite it. */
-export type RollRecord = { id: string; expr: string; rolls: number[]; kept: number[]; modifier: number; total: number; purpose: string; by: string; source?: 'relay' | 'host' }
+export type RollRecord = { id: string; expr: string; rolls: number[]; kept: number[]; modifier: number; total: number; purpose: string; by: string; source?: 'relay' | 'host'; stake?: Stake }
 export type HostEvent = { type: 'patch'; patch: unknown; rollIds?: string[]; /** Whose heroes are whose, beside the patch (packages/world whose.ts); an older relay reads past it. */ seats?: Said; seatsUnread?: number; /** The host's own word, not Claude's. */ byHost?: true } | { type: 'narration'; text: string; to?: number[] } | { type: 'roll'; roll: RollRecord } | { type: 'game'; data: unknown; to?: number[] }
 export type ReadyInfo = { round: number | null; seats: number[]; total: number; all: boolean }
 export type SafetyInfo = { at: number; by: string; seat: number; note: string }
@@ -31,6 +31,9 @@ export type MirrorCreated = { campaignId: string; hostToken: string; watchToken:
 export type SpectatorLink = { seat: number; token: string; spectatorUrl: string; links: number; max: number }
 /** What the relay hands a new host after a handoff code is redeemed: the new host token and the table's present. */
 export type HandoffTaken = { hostToken: string; title: string; tier: string; maxSeats: number; paused: boolean; snapshot: { seq: number; world: TabletopWorld; recent?: { type: string; /** Said to these seats alone. */ to?: number[]; body: { text?: string } }[] } }
+
+/** What of a snapshot the last words are written from. `to`: said to those seats alone. */
+export type TableNow = { config?: { paused?: boolean; pauseReason?: string | null }; /** When the X-card was last tapped (and not taken back), by the relay's clock: said to the host alone. */ xcardAt?: number; recent?: { ts?: number; type?: string; to?: number[] | null; body?: { text?: string } }[] }
 
 export class RelayError extends Error {
   constructor(readonly status: number, readonly code: string, readonly body: Record<string, unknown>) {
@@ -110,8 +113,8 @@ export class RelayClient {
   }
   releaseLease(holder: string): Promise<{ released: boolean }> { return this.req('POST', this.c('/gm/lease'), { holder, release: true }) }
   /** The relay rolls: its own crypto dice, logged once for every seat. `key` makes a retry return the same roll. */
-  roll(expr: string, purpose: string, key: string, holder?: string): Promise<{ roll: RollRecord; seq: number; duplicate: boolean }> {
-    return this.req('POST', this.c('/roll'), { expr, purpose, ...(holder ? { holder } : {}) }, { 'idempotency-key': key.slice(0, 80) })
+  roll(expr: string, purpose: string, key: string, holder?: string, stake?: StakeAsk): Promise<{ roll: RollRecord; seq: number; duplicate: boolean; /** What the relay decided (#780); missing on one that was not asked, or is older. */ outcome?: Stake }> {
+    return this.req('POST', this.c('/roll'), { expr, purpose, ...(stake ? { stake } : {}), ...(holder ? { holder } : {}) }, { 'idempotency-key': key.slice(0, 80) })
   }
   /** The host pauses or resumes the table (a player's X-card pause can only be lifted here). */
   setPaused(paused: boolean, reason?: string): Promise<{ paused: boolean; seq: number; round?: RelayRound }> { return this.req('POST', this.c('/pause'), { paused, ...(reason ? { reason } : {}) }) }
@@ -141,7 +144,9 @@ export class RelayClient {
   heroLeave(): Promise<{ left?: boolean }> { return this.req('POST', this.c('/host-seat'), { off: true, proto: 1 }) }
   rotateInvite(): Promise<{ invite: string; inviteUrl: string; inviteExpires: number }> { return this.req('POST', this.c('/rotate-invite'), {}) }
   /** Ends the session (host only): every phone gets the end screen, and the table goes read-only (it can be reopened). */
-  end(): Promise<{ ok: true; ended: true }> { return this.req('POST', this.c('/end'), {}) }
+  end(words: Ending = {}): Promise<{ ok: true; ended: true; /** The last words are out. An older relay reads past them. */ told?: boolean }> { return this.req('POST', this.c('/end'), words) }
+  /** The table as the pages get it, with what was told so far. */
+  snapshot(): Promise<TableNow> { return this.req('GET', this.c('/snapshot')) }
   /** Deletes the table (host only): a mirror is deleted when its game ends. */
   closeTable(): Promise<{ ok: true }> { return this.req('DELETE', this.c('/')) }
 }

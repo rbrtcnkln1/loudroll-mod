@@ -86,7 +86,7 @@ async function drawOn(io: DrawIO, sent: unknown[]): Promise<{ deny: string } | {
   if (!world?.active || !drawsIn(world)) return { deny: 'There is no game to draw in.' }
   // By the thing's own id from here on, so one that was taken off is not drawn again under another word for it (#688).
   const things = sent.map((t: unknown) => {
-    const id = t && typeof t === 'object' && 'id' in t && typeof t.id === 'string' ? propMeant(world, t.id) : undefined
+    const id = t && typeof t === 'object' && 'id' in t && typeof t.id === 'string' ? world.aka?.[t.id] ?? propMeant(world, t.id) : undefined
     return id ? { ...(t as object), id } : t
   })
   const over = await io.take()

@@ -11,11 +11,11 @@ import type { SpectatorLink } from './client'
 import type { Fetch, HostEvent, ReadyInfo, RelayRound, RollRecord, Seat } from './client'
 import type { Hand } from './handover'
 import type { TabletopPatch, TabletopRoll, TabletopWorld } from '../../types'
-import type { CastNote } from '../vendor.js'
+import type { CastNote, StakeAsk } from '../vendor.js'
 import type { MysteryTableState } from '../hostmystery'
 import { MAX_CUTS, withoutRefused } from './refused'
 import { waitingOn, wordsIn, type AutoState } from './autoflow'
-import type { Said, WhosePair, WhoseSeat } from '../vendor.js'
+import type { Ending, Said, WhosePair, WhoseSeat } from '../vendor.js'
 import { checkSaid, readWhose, whoseGaps, whoseLine, whyNot } from '../vendor.js'
 import { MAX_DEFINE, addNotes, castNotes, readNotes, withNotes, bagName, carried, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
 
@@ -458,8 +458,8 @@ export class Host {
   }
 
   /** Tells the relay the session is over, so every phone shows the end screen. Best effort: a relay that is down or already closed is fine. */
-  async endSession(): Promise<void> {
-    try { await this.client.end() } catch { /* the table closes on its own after two idle hours */ }
+  async endSession(words: Ending = {}): Promise<void> {
+    try { await this.client.end(words) } catch { /* the table closes on its own after two idle hours */ }
   }
 
   /** Closes the open round on the relay and returns every action it took, including any not yet read. The buffer is cleared. */
@@ -601,19 +601,19 @@ export class Host {
    * Returns the roll as the pane shows it, or null when the relay cannot be reached or refuses (the caller
    * then falls back to local dice, logged with queueRoll and labelled "host" to the players).
    */
-  async rollOnRelay(input: { die: number; modifier: number; label: string; mode: 'normal' | 'advantage' | 'disadvantage' }, n: number, abandoned: () => boolean = () => false): Promise<TabletopRoll | null> {
+  async rollOnRelay(input: { die: number; modifier: number; label: string; mode: 'normal' | 'advantage' | 'disadvantage'; stake?: StakeAsk }, n: number, abandoned: () => boolean = () => false): Promise<TabletopRoll | null> {
     const s = this.state
     s.rollCount += 1
     const expr = `${input.mode === 'normal' ? 1 : 2}d${input.die}${input.mode === 'advantage' ? 'kh1' : input.mode === 'disadvantage' ? 'kl1' : ''}${input.modifier === 0 ? '' : input.modifier > 0 ? `+${input.modifier}` : input.modifier}`
     try {
-      const res = await this.client.roll(expr, input.label.slice(0, 80), `${s.campaignId}:rr:${s.rollCount}:${s.holder}`, s.holder)
+      const res = await this.client.roll(expr, input.label.slice(0, 80), `${s.campaignId}:rr:${s.rollCount}:${s.holder}`, s.holder, input.stake)
       const r = res.roll
       if (r.source !== 'relay' || !r.kept.length) return null // an older relay without stamps: do not claim relay dice
       if (abandoned()) return null // the caller gave up waiting and rolled locally: this roll was never shown, so it must not back an outcome
       s.relaySeq = Math.max(s.relaySeq, res.seq)
       s.unusedRolls.push(r.id)
       if (s.unusedRolls.length > 20) s.unusedRolls.shift()
-      return { n, die: input.die, mode: input.mode, rolls: [...r.rolls], roll: r.kept[0]!, mod: r.modifier, total: r.total, label: input.label }
+      return { n, die: input.die, mode: input.mode, rolls: [...r.rolls], roll: r.kept[0]!, mod: r.modifier, total: r.total, label: input.label, ...(res.outcome ? { stake: res.outcome } : {}) }
     } catch (e) {
       if (e instanceof RelayError && e.status === 401) s.ended = 'host token refused'
       return null
@@ -962,6 +962,6 @@ export function rollRecord(r: TabletopRoll, id: string): RollRecord {
   const mod = r.mod === 0 ? '' : r.mod > 0 ? `+${r.mod}` : `${r.mod}`
   return {
     id, expr: `${r.rolls.length}d${r.die}${keep}${mod}`, rolls: [...r.rolls], kept: [r.roll], modifier: r.mod, total: r.total,
-    purpose: r.label.slice(0, 80), by: '0',
+    purpose: r.label.slice(0, 80), by: '0', ...(r.stake ? { stake: r.stake } : {}),
   }
 }

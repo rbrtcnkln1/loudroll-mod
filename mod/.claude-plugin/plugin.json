@@ -1,6 +1,6 @@
 {
   "name": "loudroll",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "description": "Loudroll: game night. Be the Game Master with Claude's help, or let Claude run the game. A side pane draws a small 8-bit pixel world where the party moves, fights and talks. Run /loudroll.",
   "types": "./types/index.d.ts",
   "author": {

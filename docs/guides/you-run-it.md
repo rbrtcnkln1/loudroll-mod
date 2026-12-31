@@ -32,8 +32,9 @@ The bar at the bottom of the screen always holds your next step, on a phone or a
 
 6. Say what happens: type in the field in the bar, then press **Send and open round 2**. One press tells them and starts their next turn. If someone has not moved, press **Close the round** first. Then repeat from step 4.
 7. To offer your friends their next moves, press **Suggest moves** before you open the round, and type up to four, one per line. Left empty, they are not offered the same ones again.
+8. For a throw, open **Quick actions**, say what it is for and press **Roll**. Put a number in **Needs** and everybody reads what it takes before the die lands, and whether it worked after.
 
-**To finish:** open **This table**, press **End the session**, then **Yes, end the session**.
+**To finish:** open **This table** and press **End the session**. You can write the last words of your story and one line that says what became of it, or leave both empty. Then press **Yes, end the session**. Your friends see a last picture of their heroes.
 
 ## If something sticks
 
