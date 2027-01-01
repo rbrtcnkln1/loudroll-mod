@@ -17,7 +17,7 @@ import { MAX_CUTS, withoutRefused } from './refused'
 import { waitingOn, wordsIn, type AutoState } from './autoflow'
 import type { Ending, Said, WhosePair, WhoseSeat } from '../vendor.js'
 import { checkSaid, readWhose, whoseGaps, whoseLine, whyNot } from '../vendor.js'
-import { MAX_DEFINE, addNotes, castNotes, readNotes, withNotes, bagName, carried, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
+import { MAX_DEFINE, addNotes, addSecretWords, castNotes, readNotes, withNotes, bagName, carried, claimsOutcome, onlyUndraws, splitClaims, stripRawDrawings, undraw, wirePatch } from '../vendor.js'
 
 export const POLL_MS = 2000
 /** Between rounds with nobody waiting to be admitted there is nothing to hurry for; every poll is a billed relay request (S4). */
@@ -89,6 +89,8 @@ export type HostState = {
   tellingWords?: number
   /** Private words sent so far: their keys. */
   privateCount?: number
+  /** The seats that sent a private move in the round that is told now: nothing of ours says anything of them. */
+  privately?: number[]
   /** Highest relay action id already read. */
   lastActionId: number
   /** Actions of the open round, as the relay sent them. */
@@ -115,6 +117,10 @@ export type HostState = {
   rollCount: number
   /** `rollCount` when the last round went to the Game Master: no higher at the next one means that round had no dice. */
   rollsBefore?: number
+  /** Seats whose friend made a private move in a round that is told: each later round says again that it is secret. */
+  secretSeats?: number[]
+  /** What those moves were about, a word each: named with that reminder, so that nobody in the story says them. */
+  secretWords?: string[]
   /** What the relay took off an update because it would not have its rolls (#755): told to the Game Master with its next answer. */
   heldBack?: string[]
   /** The relay says the table is paused, and when the last safety (X-card) pause was seen by this host. */
@@ -443,6 +449,10 @@ export class Host {
   async resolveRound(brief?: string, world?: Pick<TabletopWorld, 'entities'> | null, dice = false, whose = false): Promise<{ prompt: string; count: number; roundId: number }> {
     const { round, actions } = await this.closeRound()
     const s = this.state
+    const secrets = this.players.filter(p => s.secretSeats?.includes(p.seat)).map(p => p.name)
+    const kept = actions.filter(a => a.private).map(a => a.seat), secretWords = s.secretWords ?? []
+    if (kept.length) s.secretWords = addSecretWords(s.secretWords, actions.filter(a => a.private).map(a => a.text), world?.entities.filter(e => e.kind !== 'item').map(e => e.name))
+    if (kept.length) s.secretSeats = [...new Set([...(s.secretSeats ?? []), ...kept])]
     const noDice = !dice || s.rollCount > (s.rollsBefore ?? 0) ? undefined : s.rollCount ? 'round' as const : 'game' as const
     s.rollsBefore = s.rollCount
     // Somebody had no hero at the last poll: ask again, so the line about it is never stale (#744). Older relays send no `heroId`.
@@ -454,12 +464,12 @@ export class Host {
     const news = this.state.whoseNews ?? []
     delete this.state.whoseNews
     const heroName = (p: Seat) => world?.entities.find(e => e.id === p.heroId)?.name ?? p.name
-    return { prompt: buildRoundPrompt(round.id, actions, { title: this.state.title, brief, table: this.players.filter(p => p.status === 'active').map(p => ({ seat: p.seat, name: p.name, hero: p.hero, traits: cleanTraits(p.look, p.style), ...(p.hostPlay ? { host: heroName(p) } : {}), ...(whose && p.heroId && p.heroName ? { heroId: p.heroId, heroName: p.heroName } : {}), ...(free && !p.spectator && (p.heroId === null || (whose && !p.heroId)) ? { heroless: true } : whose && p.heroDead ? { heroless: true, dead: true } : {}) })), free, noDice, whose, ...(news.length ? { news: `The host has put this right by hand, and it stays so: ${news.join('; ')}. The names are only names. Tell the story with these heroes, and leave them out of whoseHero.` } : {}) }), count: actions.length, roundId: round.id }
+    return { prompt: buildRoundPrompt(round.id, actions, { title: this.state.title, brief, table: this.players.filter(p => p.status === 'active').map(p => ({ seat: p.seat, name: p.name, hero: p.hero, traits: cleanTraits(p.look, p.style), ...(p.hostPlay ? { host: heroName(p) } : {}), ...(whose && p.heroId && p.heroName ? { heroId: p.heroId, heroName: p.heroName } : {}), ...(free && !p.spectator && (p.heroId === null || (whose && !p.heroId)) ? { heroless: true } : whose && p.heroDead ? { heroless: true, dead: true } : {}) })), free, noDice, whose, secrets, secretWords, ...(news.length ? { news: `The host has put this right by hand, and it stays so: ${news.join('; ')}. The names are only names. Tell the story with these heroes, and leave them out of whoseHero.` } : {}) }), count: actions.length, roundId: round.id }
   }
 
   /** Tells the relay the session is over, so every phone shows the end screen. Best effort: a relay that is down or already closed is fine. */
   async endSession(words: Ending = {}): Promise<void> {
-    try { await this.client.end(words) } catch { /* the table closes on its own after two idle hours */ }
+    try { const { leave: _host, ...said } = words; await this.client.end(said) } catch { /* the table closes on its own after two idle hours */ }
   }
 
   /** Closes the open round on the relay and returns every action it took, including any not yet read. The buffer is cleared. */
@@ -478,6 +488,7 @@ export class Host {
     s.tellingWords = 0 // the next telling is the next round's
     await this.drainActions()
     const actions = s.buffered.slice()
+    s.privately = [...new Set(actions.filter(a => a.private).map(a => a.seat))]
     s.buffered = []
     s.unusedRolls = [] // a roll of the last round backs nothing in the next (#755: an update no longer uses up the ones it does not need)
     return { round, actions }
@@ -632,12 +643,14 @@ export class Host {
   }
 
   /** Queues the GM's narration as plain text, capped to what the relay takes. */
-  queueNarration(text: string, key: string): void {
+  /** `first`: what the story tells and the board lacks (packages/world wordsmove.ts). It goes in the same push, before the story. */
+  queueNarration(text: string, key: string, first: readonly TabletopPatch[] = [], worldSeq?: number): void {
     const t = text.trim()
     if (!t) return
     const capped = t.length > MAX_NARRATION_CHARS ? `${t.slice(0, MAX_NARRATION_CHARS - 1)}…` : t
     this.state.tellingWords = (this.state.tellingWords ?? 0) + wordsIn(capped)
-    this.state.outbox.push({ key: `${this.state.campaignId}:n:${key}`, events: [{ type: 'narration', text: capped }] })
+    const moves: HostEvent[] = first.flatMap(p => { const patch = forRelay(p, this.state.draws === true, this.state.placeArt); return patch === null ? [] : [{ type: 'patch' as const, patch }] })
+    this.state.outbox.push({ key: `${this.state.campaignId}:n:${key}`, events: [...moves, { type: 'narration', text: capped }], ...(moves.length && worldSeq !== undefined ? { worldSeq } : {}) })
   }
 
   /** The host's own opening goes to the friends after all: the Game Master's did not come. False when none is owed. */
@@ -666,6 +679,11 @@ export class Host {
   /** The players as such a word is read: watchers and people still at the door have no hero. */
   get whoseSeats(): (WhoseSeat & { heroId?: string | null; by?: string })[] {
     return this.players.filter(p => p.status === 'active' && !p.spectator).map(p => ({ seat: p.seat, name: p.name, heroId: p.heroId ?? null, by: p.heroBy, ...(p.hostPlay ? { host: true } : {}) }))
+  }
+  /** Friends with no hero on this board, as they sit: the page has each of them standing on a square of its own (packages/world spots.ts). */
+  waitsFor(w: Pick<TabletopWorld, 'entities'>): { waits: string[]; table: string[] } {
+    const all = this.whoseSeats.map(p => ({ ...p, name: p.name.replace(/ \(hero\)$/, '') }))
+    return { waits: all.filter(p => !w.entities.some(e => e.id === p.heroId || e.name === p.name)).map(p => p.name), table: all.map(p => p.name) }
   }
   private pairs(): Record<string, WhosePair> { return Object.fromEntries(this.whoseSeats.flatMap(p => (p.heroId ? [[p.seat, { id: p.heroId, ...(p.by ? { by: p.by } : {}) }]] : []))) }
   /**
@@ -756,6 +774,18 @@ export class Host {
    * drawing does not wait, it is put aside for good (`takeUndrawn`): it may be what they paused for. The relay's own pause, for a
    * host that went quiet, is nobody's wish: a drawing waits through that one too.
    */
+  /**
+   * A story never waits for, or falls with, the changes that were read out of it (`queueNarration`): turned down together, it goes by itself, and they
+   * come behind it one by one, each as any other change does. False: there is no such story at `i`.
+   */
+  private storyFirst(i: number): boolean {
+    const s = this.state, item = s.outbox[i]!, moves = item.events.filter(ev => ev.type === 'patch'), story = item.events.filter(ev => ev.type !== 'patch')
+    if (!moves.length || !story.some(ev => ev.type === 'narration')) return false
+    const { worldSeq, ...bare } = item
+    s.outbox.splice(i, 1, { ...bare, key: `${item.key}:s`, events: story }, ...moves.map((ev, k) => ({ ...bare, key: `${item.key}:m${k}`, events: [ev], ...(worldSeq !== undefined && k === moves.length - 1 ? { worldSeq } : {}) })))
+    return true
+  }
+
   async flush(): Promise<void> {
     const s = this.state
     let paused = false, asked = false
@@ -787,12 +817,14 @@ export class Host {
         if (e instanceof RelayError && e.status === 409 && e.code === 'paused') {
           paused = true
           asked = e.body.reason !== OFFLINE
+          if (this.storyFirst(i)) continue
           if (passesPause(item)) i++ // an older relay takes less while it is paused
           continue
         }
         // Something is taken off a creature whose arrival is held: it goes after that, in its place in the line.
         if (paused && i > 0 && e instanceof RelayError && e.status === 422 && item.events[0]?.type === 'patch') { i++; continue }
         if (e instanceof RelayError && (e.status === 422 || e.status === 400 || e.status === 413 || (e.status === 409 && e.code === 'duplicate_roll'))) {
+          if (this.storyFirst(i)) continue
           // Rolls the relay will not have cost the hit, not the round (#755): everything that claims nothing is sent again without them.
           const ev = item.events[0]
           const { rest, held } = e.code === 'invalid_roll_citation' && ev?.type === 'patch' && !item.cut
@@ -877,7 +909,8 @@ export function syncPatch(world: TabletopWorld): TabletopPatch | null {
     entities: living.map(e => ({
       id: e.id, name: e.name, kind: e.kind, sprite: e.sprite, x: e.x, y: e.y,
       ...(e.hp !== undefined ? { hp: e.hp } : {}), ...(e.maxHp !== undefined ? { maxHp: e.maxHp } : {}), ...(e.facing ? { facing: e.facing } : {}), ...(e.gait ? { gait: e.gait } : {}),
-      ...(e.locomotion ? { locomotion: e.locomotion } : {}), ...(e.stance ? { stance: e.stance } : {}), ...(e.scale ? { scale: e.scale } : {}),
+      ...(e.locomotion ? { locomotion: e.locomotion } : {}), ...(e.stance ? { stance: e.stance } : {}), ...(e.scale ? { scale: e.scale } : {}), ...(e.open ? { open: true } : {}),
+      ...(e.heldBy && living.some(h => h.id === e.heldBy) ? { heldBy: e.heldBy } : {}),
     })),
     log: 'The table opens to friends.',
   }

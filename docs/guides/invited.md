@@ -17,7 +17,7 @@ Keep the page open. Your hero waits in a small tavern, and one line says what th
 
 ## 3. Take your turn
 
-The story comes a piece at a time: press **Next** until the question is there. Pick an idea or type your own, then press **Act**. You should see **Your move is in**. Your friends read your move when the round ends. A secret? Turn on **Only for the Game Master** under the box first: then they read only that your move is in, and the answer comes to you alone. The Game Master and the host can read it. The switch is off again for your next move.
+The story comes a piece at a time: press **Next** until the question is there. The picture shows what each page tells. The ideas come from the story you just read: tap one or type your own, then press **Act**. You should see **Your move is in**. Your friends read your move when the round ends. A secret? Turn on **Only for the Game Master** under the box first: then they read only that your move is in, and the answer comes to you alone. The Game Master and the host can read it. The switch is off again for your next move.
 
 Nothing to add? Press **Skip my turn**. Dice roll by themselves: you read what it takes before they land, and what came of it after.
 
@@ -33,6 +33,6 @@ The red **Pause** button stops the game for everyone, for when something is not 
 
 Closed the page? Open the same link again and you are back in.
 
-When the game is over, you see how it ended and a last picture of your heroes. **See tonight’s story** has the best moments to keep.
+When the game is over, you see how it ended and a last picture of your heroes. If the story sends them home, they walk off. **See tonight’s story** has the best moments to keep.
 
 Everyone's first 3 games are free. See [pricing](https://loudroll.com/pricing).

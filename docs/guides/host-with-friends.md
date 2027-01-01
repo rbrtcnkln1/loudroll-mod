@@ -52,7 +52,7 @@ That is all. After each turn Claude tells what happened and the next turn opens 
 
 Every friend has their own hero on the picture from the start, with their name beside it.
 
-**Secret moves.** A friend can send a move only for the Game Master. The others read only that the move is in, and Claude answers that friend alone. You can come across such a move in your Claude Code window, so do not read it out.
+**Secret moves.** A friend can send a move only for the Game Master. The others read only that the move is in, and Claude answers that friend alone. In later rounds Claude is reminded to give nothing away; that is a rule, not a lock. You can come across such a move in your Claude Code window, so do not read it out.
 
 **To finish**, type `/loudroll-end`. Claude closes the story in two or three sentences, the game is saved, and every friend sees how it ended: a last picture of the heroes, what became of it in one large line, and a story card to keep.
 

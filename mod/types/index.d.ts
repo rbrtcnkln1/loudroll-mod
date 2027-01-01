@@ -189,10 +189,11 @@ export type TabletopSeason = 'spring' | 'summer' | 'autumn' | 'winter'
 export type TabletopLight = 'bright' | 'dim' | 'candle' | 'neon' | 'glow'
 /** A prop on the scene, on a tile (its bottom-centre anchor); `fallen` draws it lying on its side. */
 /** `as` (#688): a described thing's own name, when the painting of `kind` is not it: the board shows an item picture or a paper card with the name (described.ts). */
-export type TabletopPropPlacement = { kind: TabletopProp; x: number; y: number; fallen?: boolean; art?: PropArt; as?: string }
+/** `open` (0.30.0): a door or a gate that stands open. */
+export type TabletopPropPlacement = { kind: TabletopProp; x: number; y: number; fallen?: boolean; open?: boolean; art?: PropArt; as?: string }
 /** A prop in a patch: x and y are optional (left out, it is placed by a seed from the scene name). */
 /** `as`: a made-up prop (#524): words ("glowing alien egg") or a PropArt recipe; `kind` is then what it counts as, and what shows if it cannot be drawn. */
-export type TabletopPropInput = { kind: TabletopProp; x?: number; y?: number; fallen?: boolean; art?: PropArt; as?: string }
+export type TabletopPropInput = { kind: TabletopProp; x?: number; y?: number; fallen?: boolean; open?: boolean; art?: PropArt; as?: string }
 /** Where the story is: the painter, the name, and what the place looks like right now. */
 export type TabletopScene = {
   biome: TabletopBiome; name: string; place?: string
@@ -266,6 +267,10 @@ export type TabletopEntity = {
   scale?: TabletopScale
   /** Its drawing (#688): an id into the world's `drawings`. Absent: the stock sprite, or a paper cut-out with its name. */
   drawing?: string
+  /** An item in somebody's hand (#391): the id of who holds it. It has no square of its own: it is where they are, and goes where they go. */
+  heldBy?: string
+  /** An item that is a door or a gate stands open. Absent: shut. */
+  open?: boolean
 }
 
 /**
@@ -303,6 +308,8 @@ export type TabletopEvent =
       move?: TabletopMove
       /** The phrase the Game Master gave for how it moved ("darts behind the barrels"), kept for the text resolver. */
       as?: string
+      /** What the story says at that place, put there by the page that shows it (web story-cut.ts), never sent: a sign over a head may not say something else. */
+      told?: string
       /** Starts when the previous act in the same patch lands (a dependency, not a delay). */
       then?: true }
   | { n: number; type: 'say'; id: string; text: string }
@@ -440,6 +447,10 @@ export type TabletopEntityPatch = {
   scale?: string
   /** A drawing id from the patch's `drawings` or the world's; 'none' takes the drawing off. */
   drawing?: string
+  /** Into whose hand an item goes: an id; 'none' puts it down where they stand. A square of its own puts it down there. */
+  heldBy?: string
+  /** A door or a gate: open or shut. */
+  open?: boolean
 }
 
 /** `at` is an entity id or a tile [x, y]. */

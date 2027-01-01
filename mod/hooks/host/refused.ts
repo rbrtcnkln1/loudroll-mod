@@ -20,6 +20,8 @@ function placeOf(error: string, patch: Obj): (string | number)[] | null {
   return steps && Object.hasOwn(patch, steps[0]!) ? steps : null
 }
 
+const LATER = ['heldBy', 'open'] as const
+const bare = (v: unknown, keys: readonly string[]): unknown => (Array.isArray(v) ? v.map(x => bare(x, keys)) : isObj(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k)).map(([k, x]) => [k, bare(x, keys)])) : v)
 /**
  * `patch` without what `errors` point at, and what that was, in words. When a part named before is named again (or is not there any
  * more), what it stood in goes: a field, then its item, then the whole list or scene. Null: the errors point at nothing in it.
@@ -27,6 +29,9 @@ function placeOf(error: string, patch: Obj): (string | number)[] | null {
 export function withoutRefused(patch: unknown, errors: readonly unknown[]): { rest: Obj | null; left: string[] } | null {
   if (!isObj(patch)) return null
   const rest = JSON.parse(JSON.stringify(patch)) as Obj // a patch is JSON: it came from a tool call
+  // A relay from before 0.30.0 does not know that a door is open or a thing is held. The door and the thing stay all the same.
+  const strange = LATER.filter(k => errors.some(e => typeof e === 'string' && /unknown/i.test(e) && new RegExp(`\\b${k}\\b`).test(e)))
+  if (strange.length) return { rest: bare(rest, strange) as Obj, left: strange }
   const cut = new Map<string, (string | number)[]>()
   for (const e of errors) {
     const at = typeof e === 'string' ? placeOf(e, rest) : null

@@ -34,7 +34,7 @@ import {
 import { GAME_PACK_IDS, MODE_PACKS, PackLoadError, builtinPack, growthBlock, loadPackText, packHudDecl, resolveDefine, sleepTurnsOf, storyPrompt, styleIdOf, titlesOf } from './vendor.js'
 import { buildRecap, recapLines, recapRoll } from './vendor.js'
 import { bagArt, boardCards, cardNote, drawCounter, drawNote, stripWorldThings, toDraw, undraw, undrawnBag, propMeant, keepsCards, stripInlineDrawings, stripWorldDrawings } from './vendor.js'
-import { applicable, claims, figureOf, foldPatches, leftLine, markStrikes, mendJson, mendRaw, readable, rollsFor, splitClaims, type Left } from './vendor.js'
+import { applicable, claims, figureOf, foldPatches, intoHand, leftLine, heroesOf, losersOf, makeRoom, markStrikes, movedIn, mendJson, mendRaw, readable, rollsFor, splitClaims, toldPatches, type Left } from './vendor.js'
 import type { Thrown } from './vendor.js'
 import { isBlowLabel, settlePane, stakeAsk } from './vendor.js'
 import { WHOSE_HELP, takeWhose } from './vendor.js'
@@ -1081,6 +1081,7 @@ export async function resolveAndWake($: EngineInterface, inHook = false): Promis
   const { prompt, count, roundId } = await hostOp(() => h.resolveRound(w?.brief, w, playsDice(w), asksWhose(h.state, w)))
   await saveHost($)
   await setThrown($, () => [])
+  Object.assign(telling, { from: w ?? null, moved: new Set(), throws: [] })
   const island = isIsland(w)
   if (island) { try { await hostOp(() => h.openRound(ISLAND_ROUND_SECONDS, false)); await saveHost($) } catch { /* /loudroll-table-round opens one */ } }
   if (island && count === 0) { $.ui.invalidate('ui.render'); return `Round ${roundId} closed with no actions; a fresh one is open.` }
@@ -1347,6 +1348,13 @@ function markAnswered(h: Host, round: number): void {
   h.state.auto = a
 }
 
+/**
+ * The round that is told now: the board as the last story left it (null after a restart, until the next round goes to the Game Master), whom the
+ * Game Master has moved in it, and how its throws ended.
+ */
+const telling = { /** The last two stories, for "the lock" of what was spoken of a round ago. */ earlier: [] as string[], from: null as TabletopWorld | null, moved: new Set<string>(), throws: [] as { who?: string; label: string; won?: boolean }[] }
+/** Of whom the words of this round's story move nobody, and who takes and opens nothing. */
+const quietIn = (h: Host, w: TabletopWorld) => ({ not: heroesOf(h.state.privately ?? [], h.whoseSeats, w), lost: losersOf(telling.throws, w) })
 /** The GM finished a turn: its answer goes to the players as narration. */
 async function postNarration($: EngineInterface, text: string, key: string, wait = true): Promise<string> {
   const h = await getHost($)
@@ -1354,7 +1362,23 @@ async function postNarration($: EngineInterface, text: string, key: string, wait
   // Players read this word for word: a staging aside never goes out (#563), and a reply that was only an aside says nothing.
   const story = stripRoundHeader(stripMechanics(stripStaging(stripMetaNotes(text)))) // and no dice sums or HP (#641): the tray and the party strip show those
   if (!story) return ''
-  h.queueNarration(story, key)
+  // What the words say and the board does not (0.30.0): in the same push as the story, so everybody's page, the TV and Claude's next look have it.
+  // Whatever goes wrong with that, the story goes out.
+  let add: ReturnType<typeof toldPatches> | null = null
+  try {
+    add = await worldOp($, async () => {
+      const after = await getWorld($), was = telling.from
+      if (!after || !was || h.state.paused || was.title !== after.title || after.seq < was.seq) { telling.from = after ?? null; telling.earlier = [story]; return null }
+      const acts = after.events.flatMap(e => (e.type === 'act' && e.n > was.evCount ? [e] : []))
+      const told = toldPatches({ before: was, after, story, acts, moved: telling.moved, earlier: telling.earlier.join('\n'), ...h.waitsFor(was), ...quietIn(h, after) })
+      telling.earlier = [...telling.earlier, story].slice(-2)
+      for (const id of movedIn(was, after, acts)) telling.moved.add(id)
+      if (told.patches.length) await setWorld($, told.world)
+      telling.from = told.world
+      return told
+    })
+  } catch (err) { obsHookError($, 'wordsMove', err) }
+  h.queueNarration(story, key, add?.patches, add?.world.seq)
   await saveHost($)
   if (wait) await flushSoon($)
   else void flushSoon($)
@@ -1382,6 +1406,22 @@ async function lastWords($: EngineInterface, h: Host, w: TabletopWorld): Promise
       clean: text => stripRoundHeader(stripMechanics(stripStaging(stripMetaNotes(text)))),
     }, w, { calm: isBedtime(w) || isIsland(w), asleep: isBedtime(w) && w.bedtime.goodnight })
   } catch { return {} } // the game ends all the same
+}
+
+/** The closing words are read as every story is: the prize in the hand, the door open, and whoever leaves on the way out, before the last picture. */
+async function lastDeeds($: EngineInterface, h: Host, closing: string, leaves?: string[]): Promise<void> {
+  try {
+    if (h.state.paused) return
+    await worldOp($, async () => {
+      const w = await getWorld($)
+      if (!w) return
+      const add = toldPatches({ before: w, after: w, story: closing, last: true, leaves, ...quietIn(h, w) })
+      if (!add.patches.length) return
+      await setWorld($, add.world)
+      add.patches.forEach((p, i) => h.queuePatch(p, w.seq + 1 + i, w))
+    })
+    await flushSoon($)
+  } catch { /* the game ends all the same */ }
 }
 
 async function stopHosting($: EngineInterface): Promise<void> {
@@ -3699,7 +3739,7 @@ export async function runCommand($: EngineInterface, args: string): Promise<Comm
     const recap = await recapText($, world) // before hosting stops: it names the table's players (#642)
     let how = ''
     if (hosted) {
-      if (!hosted.state.ended) { const words = await lastWords($, hosted, world); await hosted.endSession(words); how = words.line ?? '' }
+      if (!hosted.state.ended) { const words = await lastWords($, hosted, world); if (words.closing) await lastDeeds($, hosted, words.closing, words.leave); await hosted.endSession(words); how = words.line ?? '' }
       await stopHosting($)
     } // friends get the end screen, not a table that just goes quiet
     // The game ended: the browser table goes with it, unless a browser is watching, which goes back to the library (#544).
@@ -4182,6 +4222,8 @@ async function patchBoard($: EngineInterface, input: Record<string, unknown>, ag
   // Back at a place that has pieces of its own: they come with it (#688, prototype).
   const wordsWin = await drawsPlaces($), told = parsed.patch
   if (wordsWin) parsed.patch = keepPieces(world, parsed.patch)
+  // Picked up is in the hand, and seen there (0.30.0). A hero with a private move shows nothing of it.
+  parsed.patch = makeRoom(world, intoHand(world, parsed.patch, hosting && !hosting.state.ended ? heroesOf(hosting.state.privately ?? [], hosting.whoseSeats, world) : undefined))
   const { clue: _found, ...asked } = parsed.patch
   void _found
   if (Object.keys(asked).length) {
@@ -4380,6 +4422,7 @@ async function throwDice($: EngineInterface, input: Record<string, unknown>): Pr
     if (h && !h.state.ended && !viaRelay) h.queueRoll(roll) // offline fallback: players still watch it land, marked as the host's dice
     else if (!h) mirrorDo(m => m.queueRoll(roll)) // solo: the browser view shows the throw
     rolls.push(roll)
+    if (roll.stake) telling.throws.push({ who: input1.who, label: roll.label, won: roll.stake.won })
     return roll
   }
   // An attack with a dc and damage (#569) is the whole exchange in this one call: the attack is thrown, and only on a hit

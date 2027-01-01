@@ -46,7 +46,8 @@ export function hostFailureText(e: unknown): string {
   if (e instanceof RelayError) {
     const msg = typeof e.body.message === 'string' ? e.body.message : ''
     const sec = typeof e.body.retryAfter === 'number' ? e.body.retryAfter : 0
-    const when = sec > 0 ? ` Try again after 00:00 UTC (about ${sec >= 3600 ? `${Math.round(sec / 3600)} hours` : `${Math.max(1, Math.round(sec / 60))} minutes`}), or /loudroll-resume an existing table.` : ''
+    // A relay whose words already say when (#226) is not told twice.
+    const when = sec <= 0 ? '' : msg.includes('00:00 UTC') ? ' Or /loudroll-resume an existing table.' : ` Try again after 00:00 UTC (about ${sec >= 3600 ? `${Math.round(sec / 3600)} hours` : `${Math.max(1, Math.round(sec / 60))} minutes`}), or /loudroll-resume an existing table.`
     return `Could not host: ${msg || `relay ${e.status} ${e.code}`}${when}`
   }
   return `Could not host: ${String((e as Error)?.message ?? e)}. Is the relay running? (npm run dev -w relay)`
