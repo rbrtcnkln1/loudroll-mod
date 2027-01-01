@@ -54,7 +54,9 @@ Every friend has their own hero on the picture from the start, with their name b
 
 **Secret moves.** A friend can send a move only for the Game Master. The others read only that the move is in, and Claude answers that friend alone. In later rounds Claude is reminded to give nothing away; that is a rule, not a lock. You can come across such a move in your Claude Code window, so do not read it out.
 
-**To finish**, type `/loudroll-end`. Claude closes the story in two or three sentences, the game is saved, and every friend sees how it ended: a last picture of the heroes, what became of it in one large line, and a story card to keep.
+**The goal.** Every friend reads what they are here to do from the first moment, in one line above the story. Later it is in the Menu. Claude writes it; if the story changes it, the new one is shown.
+
+**To finish**, type `/loudroll-end`. Moves your friends have already sent still count: Claude tells what comes of them and how the evening ends, in one go. To give everybody one more turn first, type `/loudroll-last`, and every phone says "Last round". In a hurry, `/loudroll-end now` stops at once. The game is saved, and every friend sees how it ended: a last picture of the heroes, what became of it in one large line, and a story card to keep.
 
 ## If something sticks
 
@@ -78,13 +80,14 @@ Every friend has their own hero on the picture from the start, with their name b
 
 Below, the *host* is you, a *table* is your game, a *seat* is a player's place, and a *round* is one turn.
 
-Everyone gets 3 games free, host or player, no card needed. After that, a Table Pass is $5 a month or $40 a year. [Pricing](https://loudroll.com/pricing) has the details.
 <!-- paywall:pre -->
-Payments are not open yet, so nobody pays today and nothing is blocked, however many games you play.
+Everything is free today, however many games you play. Once payments open, everyone gets 3 games free, host or player, no card needed. After that, a Table Pass is $5 a month or $40 a year. Nobody is charged by surprise: you pay only if you choose a Pass yourself. [Pricing](https://loudroll.com/pricing) has the details.
 
 Up to 4 friends can join a table today; your own hero does not take a seat. Once payments open, your free games and a Table Pass seat up to 8.
 <!-- /paywall:pre -->
 <!-- paywall:live -->
+Everyone gets 3 games free, host or player, no card needed. After that, a Table Pass is $5 a month or $40 a year. [Pricing](https://loudroll.com/pricing) has the details.
+
 Friends sign in with an email code on the invite page, about 30 seconds, and keep their own count. A game counts once someone has played about 30 minutes or 5 rounds with someone else at the table.
 
 Up to 8 friends can join a table during your free games or with a Table Pass; your own hero does not take a seat.

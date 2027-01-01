@@ -34,6 +34,8 @@ The bar at the bottom of the screen always holds your next step, on a phone or a
 7. To offer your friends their next moves, press **Suggest moves** before you open the round, and type up to four, one per line. Left empty, they are not offered the same ones again.
 8. For a throw, open **Quick actions**, say what it is for and press **Roll**. Put a number in **Needs** and everybody reads what it takes before the die lands, and whether it worked after. For a fight, pick who acts and the **Target**. If the target is not on the board yet, the page says so and one button brings them in.
 
+**The goal (optional).** Open **Goal and rounds** and write what your friends are here for, such as "Steal the Great Wheel before the bell rings." It stands on their screens from the start. Tick **One more round, then the end** there when it gets late: every screen says "Last round".
+
 **To finish:** open **This table** and press **End the session**. You can write the last words of your story and one line that says what became of it, or leave both empty. Then press **Yes, end the session**. Your friends see a last picture of their heroes.
 
 ## If something sticks
@@ -42,7 +44,12 @@ The bar at the bottom of the screen always holds your next step, on a phone or a
 - **Claude is slow or at its limit:** the screen says so. Keep playing with the field in the bar.
 - **Someone pressed the red Pause button:** the game is paused. Talk it through, then press **Resume** in the bar.
 - **Another evening:** type `/loudroll-table-gm link`. Your game is as you left it.
+<!-- paywall:pre -->
+- **Cost and limits:** everything is free today. Later, 3 games are free for everyone, then a Table Pass is $5 a month or $40 a year. See [pricing](https://loudroll.com/pricing).
+<!-- /paywall:pre -->
+<!-- paywall:live -->
 - **Cost and limits:** 3 games free for everyone, then a Table Pass. See [pricing](https://loudroll.com/pricing).
+<!-- /paywall:live -->
 
 ## No Claude plan? Run it in your browser
 

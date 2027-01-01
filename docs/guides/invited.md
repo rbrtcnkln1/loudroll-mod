@@ -15,7 +15,11 @@ If it asks you to sign in, type your email, then the code we send you.
 
 Keep the page open. Your hero waits in a small tavern, and one line says what the page waits for. Once your friend lets you in, the others are there too. Then the story begins.
 
+**A murder mystery is different:** you walk right in, because nobody has to let you in, and there are no turns. Walk, search and ask whenever you like, and share what you find; the **Notebook** keeps it.
+
 ## 3. Take your turn
+
+Over the first story stands **your goal**: what you are all here to do. Later you find it in the **Menu**. A new place is shown whole for a moment, then the picture goes to your hero, the one with the gold arrow.
 
 The story comes a piece at a time: press **Next** until the question is there. The picture shows what each page tells. The ideas come from the story you just read: tap one or type your own, then press **Act**. You should see **Your move is in**. Your friends read your move when the round ends. A secret? Turn on **Only for the Game Master** under the box first: then they read only that your move is in, and the answer comes to you alone. The Game Master and the host can read it. The switch is off again for your next move.
 
@@ -33,6 +37,11 @@ The red **Pause** button stops the game for everyone, for when something is not 
 
 Closed the page? Open the same link again and you are back in.
 
-When the game is over, you see how it ended and a last picture of your heroes. If the story sends them home, they walk off. **See tonight’s story** has the best moments to keep.
+When a page says **Last round**, make it count: it ends after that one. When the game is over, you see how it ended and a last picture of your heroes. If the story sends them home, they walk off. **See tonight’s story** has the best moments to keep.
 
+<!-- paywall:pre -->
+Playing is free today. Later, everyone gets 3 games free, then a Table Pass is $5 a month or $40 a year. Nobody is charged by surprise: you pay only if you choose a Pass yourself. See [pricing](https://loudroll.com/pricing).
+<!-- /paywall:pre -->
+<!-- paywall:live -->
 Everyone's first 3 games are free. See [pricing](https://loudroll.com/pricing).
+<!-- /paywall:live -->

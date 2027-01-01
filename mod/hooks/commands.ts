@@ -50,7 +50,8 @@ export const COMMANDS: readonly LoudrollCommand[] = [
 
   { name: START_COMMAND, sub: 'start', group: 'Play', description: 'Start a game: adventure, lamplight, mystery, tuckaway and more', argumentHint: '<game> [title]   games: adventure | lamplight | mystery | tuckaway | cozy-village | haunted-house   or --pack <file.json> | --campaign <name> [--gm claude|me|alone]' },
   { name: 'loudroll-resume', sub: 'resume', group: 'Play', description: 'Pick a saved game back up (each game keeps its own save)', argumentHint: '[game]' },
-  { name: 'loudroll-end', sub: 'end', group: 'Play', description: 'Leave to the Loudroll start screen; the game stays saved and its music stops' },
+  { name: 'loudroll-end', sub: 'end', group: 'Play', description: 'End the game: moves that are in still count, then Claude tells how it ends', argumentHint: '[now]' },
+  { name: 'loudroll-last', sub: 'last', group: 'Play', description: 'With friends: one more round, then the end. Every phone says so', argumentHint: '[off]' },
   { name: 'loudroll-x', sub: 'x', group: 'Play', description: 'Pause the scene right now (the red X): the Game Master backs off' },
   { name: 'loudroll-watch', sub: 'watch', group: 'Play', description: 'Open your game in a browser, or share a read-only link for friends', argumentHint: '[share|revoke|off|on]' },
   { name: 'loudroll-character', sub: 'character', group: 'Play', description: 'Describe your hero in your own words and see them drawn', argumentHint: '[description]' },

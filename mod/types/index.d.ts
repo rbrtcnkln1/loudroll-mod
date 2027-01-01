@@ -355,6 +355,8 @@ export type TabletopWorld = {
   events: TabletopEvent[]
   evCount: number
   log: string[]
+  /** What the heroes are here to do, in one line (packages/protocol told.ts). The host's own copy: friends' pages have it from the table. */
+  goal?: string
   /** Count of patches applied; the next patch gets seq + 1. */
   seq: number
   /** Last roll from loudroll_roll, if any (absent on older saves). */
@@ -378,7 +380,7 @@ export type TabletopWorld = {
   /** The name (lower case) a refused thing had, so a new one under its id is tried again (#750). */
   drawRefusedFor?: Record<string, string>
   /** The pieces and surfaces Claude gave a described place, by its name (drawnplace.ts, behind DRAW_PLACES). The host's own memory: never sent. */
-  drawnPlaces?: Record<string, { name: string; art?: PlaceArt; props: TabletopPropPlacement[] }>
+  drawnPlaces?: Record<string, { name: string; art?: PlaceArt; props: TabletopPropPlacement[]; /** Stock pictures that are not at home there. */ away?: TabletopProp[]; /** The rain or snow its story has. */ falls?: 'rain' | 'snow'; /** Its other pieces are still to be asked for. */ more?: true }>
   /** Set by a server with drawing switched on: a thing with no drawing whose name the game cannot draw shows as a paper cut-out. */
   drawAnything?: boolean
   /** `false`: set by a server that draws creatures only, so items and props keep their name cards (`DRAW_THINGS`). */

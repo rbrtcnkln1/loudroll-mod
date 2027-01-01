@@ -154,10 +154,10 @@ export class Mirror {
     if (sent !== null) this.push({ type: 'patch', patch: sent })
   }
   queueGame(data: unknown): void { this.push({ type: 'game', data }) }
-  queueNarration(text: string): void {
+  queueNarration(text: string, goal?: string): void {
     const t = text.trim()
     if (!t) return
-    this.push({ type: 'narration', text: t.length > MAX_NARRATION_CHARS ? `${t.slice(0, MAX_NARRATION_CHARS - 1)}…` : t })
+    this.push({ type: 'narration', text: t.length > MAX_NARRATION_CHARS ? `${t.slice(0, MAX_NARRATION_CHARS - 1)}…` : t, ...(goal ? { goal } : {}) })
   }
   /** The mod's own dice, shown to the viewer as the host's roll. */
   queueRoll(roll: TabletopRoll): void { this.push({ type: 'roll', roll: rollRecord(roll, newRollId()) as RollRecord }) }

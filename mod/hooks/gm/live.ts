@@ -2,7 +2,7 @@
 // is ./table.ts; register.tsx routes here and hands in the engine as LiveIo (`$` may not cross a file).
 
 import type { Campaign } from '../vendor.js'
-import { RelayError } from '../host/client'
+import { dayFullText, RelayError } from '../host/client'
 import { GmDesk, GmTableClient, gmLines, openTable, type GmIo, type GmTable } from './table'
 
 export type LiveIo = GmIo & {
@@ -59,6 +59,8 @@ const why = (e: unknown): string => {
   if (!(e instanceof RelayError)) return 'there is no connection to the table right now'
   if (e.status === 404 || e.status === 410) return 'this table does not exist any more'
   if (e.status === 401) return 'the table is in other hands now'
+  const full = dayFullText(e)
+  if (full) return full.replace(/\.$/, '')
   const said = typeof e.body.message === 'string' ? e.body.message.replace(/[.\s]+$/, '') : ''
   return said || `the game server said "${e.code}"`
 }

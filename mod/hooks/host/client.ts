@@ -13,10 +13,10 @@ export type Fetch = (url: string, init?: { method?: string; headers?: Record<str
 /** `look` is the character the player built (#355): untrusted until clamped (character.ts paneLooks). */
 export type Seat = { /** How this pair came about, and what the hero is called: said to the host only (#744). */ heroBy?: string; heroName?: string; heroDead?: boolean; seat: number; role: 'host' | 'player'; name: string; status: 'pending' | 'active' | 'kicked'; lastSeen?: number; /** The relay's presence: a live socket, or seen in the last 45 s (absent on an older relay: count as here). */ online?: boolean; look?: unknown; /** The class picked on the join page. */ hero?: string | null; spectator?: boolean; /** A mystery detective's voice and quirks, as the player wrote them (#420): untrusted. */ style?: string; /** The host's own hero, played by the host (#682). */ hostPlay?: boolean; /** The hero on the board that the relay says is this seat's (#717); null: none yet. */ heroId?: string | null }
 export type RelayAction = { id: number; seat: number; name: string; roundId: number; text: string; ts: number; /** Sent "Only for the Game Master" (0.26.0). */ private?: true }
-export type RelayRound = { id: number; open: boolean; openedAt: number; deadline: number | null; autoResolve?: boolean; autoResolved?: boolean }
+export type RelayRound = { id: number; open: boolean; openedAt: number; deadline: number | null; autoResolve?: boolean; autoResolved?: boolean; /** This round, then the end (0.31.0). */ last?: true }
 /** A roll made by the host's own fair dice, logged on the relay so players see it and patches can cite it. */
 export type RollRecord = { id: string; expr: string; rolls: number[]; kept: number[]; modifier: number; total: number; purpose: string; by: string; source?: 'relay' | 'host'; stake?: Stake }
-export type HostEvent = { type: 'patch'; patch: unknown; rollIds?: string[]; /** Whose heroes are whose, beside the patch (packages/world whose.ts); an older relay reads past it. */ seats?: Said; seatsUnread?: number; /** The host's own word, not Claude's. */ byHost?: true } | { type: 'narration'; text: string; to?: number[] } | { type: 'roll'; roll: RollRecord } | { type: 'game'; data: unknown; to?: number[] }
+export type HostEvent = { type: 'patch'; patch: unknown; rollIds?: string[]; /** Whose heroes are whose, beside the patch (packages/world whose.ts); an older relay reads past it. */ seats?: Said; seatsUnread?: number; /** The host's own word, not Claude's. */ byHost?: true } | { type: 'narration'; text: string; to?: number[]; /** What stands under the story; an older relay reads past both. */ goal?: string; ideas?: string[] } | { type: 'roll'; roll: RollRecord } | { type: 'game'; data: unknown; to?: number[] }
 export type ReadyInfo = { round: number | null; seats: number[]; total: number; all: boolean }
 export type SafetyInfo = { at: number; by: string; seat: number; note: string }
 /** The relay paused by itself because this computer went quiet; the next heartbeat ends it. */
@@ -33,7 +33,7 @@ export type SpectatorLink = { seat: number; token: string; spectatorUrl: string;
 export type HandoffTaken = { hostToken: string; title: string; tier: string; maxSeats: number; paused: boolean; snapshot: { seq: number; world: TabletopWorld; recent?: { type: string; /** Said to these seats alone. */ to?: number[]; body: { text?: string } }[] } }
 
 /** What of a snapshot the last words are written from. `to`: said to those seats alone. */
-export type TableNow = { config?: { paused?: boolean; pauseReason?: string | null }; /** When the X-card was last tapped (and not taken back), by the relay's clock: said to the host alone. */ xcardAt?: number; recent?: { ts?: number; type?: string; to?: number[] | null; body?: { text?: string } }[] }
+export type TableNow = { config?: { paused?: boolean; pauseReason?: string | null }; /** When the X-card was last tapped (and not taken back), by the relay's clock: said to the host alone. */ xcardAt?: number; recent?: { ts?: number; type?: string; to?: number[] | null; body?: { text?: string } }[]; /** What everybody did in a round whose story has not come. */ moves?: { moves?: { name?: string; text?: string; kept?: boolean }[] } | null }
 
 export class RelayError extends Error {
   constructor(readonly status: number, readonly code: string, readonly body: Record<string, unknown>) {
@@ -41,8 +41,24 @@ export class RelayError extends Error {
   }
 }
 
+/** The day is full (503 `relay_at_capacity`), in this computer's own time. Null for any other error. The website's twin: web/src/lib/day-full.ts. */
+export function dayFullText(e: unknown, nowMs = Date.now()): string | null {
+  if (!(e instanceof RelayError) || e.code !== 'relay_at_capacity') return null
+  const s = Number(e.body.retryAfter)
+  const at = new Date(Math.round((nowMs + s * 1000) / 60_000) * 60_000)
+  const when = s > 0 && s <= 86_400 ? `${at.toDateString() === new Date(nowMs).toDateString() ? '' : 'tomorrow '}at ${at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : 'tomorrow'
+  return e.body.level === 'hard'
+    ? `Loudroll is full for today. Every game is saved just as it is. You can play on, or open a new table, ${when}.`
+    : `Loudroll is full for today. You can open a new table ${when}. Games that are already running go on.`
+}
+
+/** "The table said no", for the person who typed the command. */
+export const relaySaidNo = (e: unknown): string => dayFullText(e) ?? (e instanceof RelayError ? `Relay said no: ${e.code}` : String((e as Error)?.message ?? e))
+
 /** What to tell the host when /loudroll-table-host fails. A relay that answered is running: print its own reason, not the local-relay hint. */
 export function hostFailureText(e: unknown): string {
+  const full = dayFullText(e)
+  if (full) return `${full} To go on with a table you have: /loudroll-resume.`
   if (e instanceof RelayError) {
     const msg = typeof e.body.message === 'string' ? e.body.message : ''
     const sec = typeof e.body.retryAfter === 'number' ? e.body.retryAfter : 0
@@ -98,9 +114,11 @@ export class RelayClient {
   seats(): Promise<{ seats: Seat[]; /** Sent while a player has no hero on the board (#744). */ heroless?: { spare: string[]; room: boolean } }> { return this.req('GET', this.c('/seats')) }
   admit(seat: number, approve = true): Promise<{ ok: true; seat: number }> { return this.req('POST', this.c('/admit'), { seat, approve }) }
   kick(seat: number): Promise<{ ok: true; seat: number }> { return this.req('POST', this.c('/kick'), { seat }) }
-  actions(since: number): Promise<ActionsReply> { return this.req('GET', this.c(`/actions?since=${Math.max(0, since | 0)}&mark=1`)) }
+  actions(since: number): Promise<ActionsReply> { return this.req('GET', this.c(`/actions?since=${Math.max(0, since | 0)}&mark=1&last=1`)) }
   /** Is the open round over? The relay keeps its answer back until it is, for `holdS` seconds at most (an older one answers at once). */
   wait(holdS: number): Promise<{ round: { id: number; open: boolean; openS?: number; timeUp?: boolean } | null; all: boolean; players: number; paused?: boolean }> { return this.req('GET', this.c(`/wait?hold=${holdS}`)) }
+  /** "One more round, then the end": every page says so. A relay from before 0.31.0 answers `bad_action`. */
+  lastRound(on = true): Promise<{ round: RelayRound | null; last: boolean }> { return this.req('POST', this.c('/round'), { action: 'last', ...(on ? {} : { on: false }) }) }
   round(action: 'open' | 'resolve', timerSeconds?: number, autoResolve?: boolean): Promise<{ round: RelayRound; seq: number }> {
     return this.req('POST', this.c('/round'), { action, ...(timerSeconds ? { timerSeconds } : {}), ...(autoResolve ? { autoResolve: true } : {}) })
   }

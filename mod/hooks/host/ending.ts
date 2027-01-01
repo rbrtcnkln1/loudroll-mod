@@ -29,14 +29,19 @@ export function toldToAll(t: TableNow): string[] {
   return all.reverse().filter(s => (room -= s.length) > 0).reverse()
 }
 
+/** What everybody did in a round whose story never came. A private one stays out: these words are for all. */
+const untoldMoves = (t: TableNow): string[] => (Array.isArray(t.moves?.moves) ? t.moves.moves : []).flatMap(m => (typeof m?.text === 'string' && m.text.trim() && m.kept !== true ? [`${m.name ?? 'A hero'}: ${m.text}`] : [])).slice(0, 8)
+
 const hurt = (e: TabletopWorld['entities'][number]) => (e.dead ? ' (has fallen)' : e.hp !== undefined && e.maxHp && e.hp / e.maxHp <= 0.3 ? ' (badly hurt)' : '')
 
-export function endingPrompt(o: { title: string; place?: string; heroes: readonly string[]; stories: readonly string[]; calm?: boolean; carded?: boolean; asleep?: boolean }): string {
+export function endingPrompt(o: { title: string; place?: string; heroes: readonly string[]; stories: readonly string[]; calm?: boolean; carded?: boolean; asleep?: boolean; goal?: string; moves?: readonly string[] }): string {
   const one = (s: string, max: number) => escapeMarkup(stripInvisible(s).replace(/\s+/g, ' ')).slice(0, max)
   return [
     `<game>${one(o.title, 80)}</game>${o.place ? ` <place>${one(o.place, 60)}</place>` : ''}`,
     `<heroes>${o.heroes.map(h => one(h, 60)).join(', ')}</heroes>`,
     `What everybody was told, in order:\n${o.stories.map(s => `<story>${escapeMarkup(s)}</story>`).join('\n')}`,
+    o.goal ? `What they were here to do: <goal>${one(o.goal, 60)}</goal> Say whether it came to that.` : '',
+    o.moves?.length ? `What the heroes did last, and nobody has told yet. It counts: let "closing" say in half a sentence each what came of it.\n${o.moves.map(m => `<move>${one(m, 240)}</move>`).join('\n')}` : '',
     o.calm ? CALM : '',
     o.carded ? 'Something was taken out of this story earlier. Hint at nothing that seems to be missing.' : '',
     o.asleep ? 'The story has said goodnight already: "closing" is one short sentence.' : '',
@@ -63,7 +68,7 @@ export async function askEnding(io: EndingIo, w: TabletopWorld, o: { calm?: bool
     const stories = toldToAll(t)
     if (!stories.length) return {}
     const heroes = w.entities.filter(e => e.kind === 'hero').map(e => e.name.replace(/ \(hero\)$/, '') + hurt(e))
-    const r = await io.complete(ENDING_SYSTEM, endingPrompt({ title: w.title, place: w.scene.name, heroes, stories, calm: o.calm, asleep: o.asleep, carded: !!t.xcardAt }))
+    const r = await io.complete(ENDING_SYSTEM, endingPrompt({ title: w.title, place: w.scene.name, heroes, stories, calm: o.calm, asleep: o.asleep, carded: !!t.xcardAt, goal: w.goal, moves: t.xcardAt ? [] : untoldMoves(t) }))
     if (!r.isAnswered) return {}
     const raw = extractJson(r.text) as Record<string, unknown> | null
     return raw && typeof raw === 'object' ? readEnding({ closing: typeof raw.closing === 'string' ? io.clean(raw.closing) : undefined, line: raw.line, leave: raw.leave }) : {}
